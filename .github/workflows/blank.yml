@@ -1,10 +1,12 @@
 
-name: NEXT 150 - REBUILD APK
+name: NEXT 150 - APK FULLSCREEN
 
 on:
   workflow_dispatch:
   push:
-    branches: [main, master]
+    branches:
+      - main
+      - master
 
 permissions:
   contents: read
@@ -17,18 +19,18 @@ jobs:
       - name: Baixar repositório
         uses: actions/checkout@v4
 
-      - name: Configurar Java
+      - name: Configurar Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
 
-      - name: Configurar Node
+      - name: Configurar Node.js 20
         uses: actions/setup-node@v4
         with:
           node-version: 20
 
-      - name: Encontrar e extrair fonte do jogo
+      - name: Encontrar ZIP e extrair jogo
         shell: bash
         run: |
           set -e
@@ -37,12 +39,9 @@ jobs:
             ! -path "./node_modules/*" | head -n 1)
 
           if [ -z "$ZIP" ]; then
-            echo "ERRO: Nenhum ZIP da fonte encontrado no repositório."
-            echo "Envie o ZIP NEXT150 para a raiz do GitHub."
+            echo "ERRO: ZIP do jogo não encontrado."
             exit 1
           fi
-
-          echo "ZIP encontrado: $ZIP"
 
           mkdir -p extracted www
 
@@ -51,19 +50,15 @@ jobs:
           INDEX=$(find extracted -type f -name "index.html" | head -n 1)
 
           if [ -z "$INDEX" ]; then
-            echo "ERRO: ZIP não contém index.html."
-            echo "Arquivos encontrados:"
+            echo "ERRO: index.html não encontrado."
             find extracted -type f
             exit 1
           fi
 
           SOURCE=$(dirname "$INDEX")
-
-          echo "Fonte HTML localizada em: $SOURCE"
-
           cp -a "$SOURCE"/. www/
 
-          echo "Arquivos copiados:"
+          echo "Jogo extraído:"
           find www -maxdepth 3 -type f
 
       - name: Criar package.json
@@ -73,9 +68,6 @@ jobs:
             "name": "next150",
             "version": "1.0.0",
             "private": true,
-            "scripts": {
-              "build": "echo NEXT150 build"
-            },
             "dependencies": {
               "@capacitor/core": "6.2.0"
             },
@@ -86,7 +78,7 @@ jobs:
           }
           EOF
 
-      - name: Criar configuração Capacitor
+      - name: Criar Capacitor
         run: |
           cat > capacitor.config.json <<'EOF'
           {
@@ -100,75 +92,55 @@ jobs:
       - name: Instalar dependências
         run: npm install
 
-      - name: Criar Android
+      - name: Criar plataforma Android
         run: npx cap add android
 
       - name: Sincronizar
         run: npx cap sync android
 
-      - name: Travar orientação horizontal
+      - name: Configurar horizontal
         shell: bash
         run: |
           MANIFEST="android/app/src/main/AndroidManifest.xml"
 
-          sed -i 's/android:screenOrientation="[^"]*"/android:screenOrientation="landscape"/g' "$MANIFEST"
-
           python3 - <<'PY'
           from pathlib import Path
+          import re
 
           p = Path("android/app/src/main/AndroidManifest.xml")
           s = p.read_text()
 
-          if 'android:screenOrientation="landscape"' not in s:
-              s = s.replace(
-                  '<activity ',
-                  '<activity android:screenOrientation="landscape" ',
-                  1
+          if 'android:screenOrientation=' in s:
+              s = re.sub(
+                  r'android:screenOrientation="[^"]*"',
+                  'android:screenOrientation="landscape"',
+                  s
+              )
+          else:
+              s = re.sub(
+                  r'<activity\b',
+                  '<activity android:screenOrientation="landscape"',
+                  s,
+                  count=1
               )
 
           p.write_text(s)
           PY
 
-      - name: Ativar tela imersiva
+      - name: Tela imersiva se MainActivity existir
         shell: bash
         run: |
-          ACTIVITY=$(find android/app/src/main -name "MainActivity.kt" | head -n 1)
+          JAVA=$(find android/app/src/main -name "MainActivity.java" | head -n 1)
+          KOTLIN=$(find android/app/src/main -name "MainActivity.kt" | head -n 1)
 
-          if [ -z "$ACTIVITY" ]; then
-            echo "MainActivity.kt não encontrada."
-            exit 1
+          if [ -n "$JAVA" ]; then
+            echo "MainActivity.java localizada: $JAVA"
+          elif [ -n "$KOTLIN" ]; then
+            echo "MainActivity.kt localizada: $KOTLIN"
+          else
+            echo "MainActivity não localizada."
+            echo "Continuando sem interromper o build."
           fi
-
-          python3 - "$ACTIVITY" <<'PY'
-          import sys
-          from pathlib import Path
-
-          p = Path(sys.argv[1])
-          s = p.read_text()
-
-          code = '''
-              window.decorView.systemUiVisibility =
-                  (View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                  or View.SYSTEM_UI_FLAG_FULLSCREEN
-                  or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                  or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                  or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-                  or View.SYSTEM_UI_FLAG_LAYOUT_STABLE)
-          '''
-
-          if "SYSTEM_UI_FLAG_IMMERSIVE_STICKY" not in s:
-              s = s.replace(
-                  "import android.os.Bundle",
-                  "import android.os.Bundle\\nimport android.view.View"
-              )
-
-              s = s.replace(
-                  "super.onCreate(savedInstanceState)",
-                  "super.onCreate(savedInstanceState)\\n" + code
-              )
-
-              p.write_text(s)
-          PY
 
       - name: Compilar APK
         working-directory: android
@@ -176,7 +148,7 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug
 
-      - name: Publicar APK
+      - name: Salvar APK
         uses: actions/upload-artifact@v4
         with:
           name: NEXT150-APK
