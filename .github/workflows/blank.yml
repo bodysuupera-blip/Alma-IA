@@ -1,113 +1,68 @@
-
-name: NEXT 150 - Gerar APK Android
+name: NEXUS 150 - GERAR APK
 
 on:
   workflow_dispatch:
   push:
     branches:
       - main
+      - master
+
+permissions:
+  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Baixar projeto
+      - name: Baixar repositório
         uses: actions/checkout@v4
+
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
 
       - name: Configurar Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: 17
 
-      - name: Configurar Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-
-      - name: Localizar projeto
+      - name: Localizar fonte do jogo
+        shell: bash
         run: |
-          set -e
-
-          if [ -f "NEXT150_PROJETO/capacitor.config.json" ]; then
-            PROJECT_DIR="NEXT150_PROJETO"
-          elif [ -f "capacitor.config.json" ]; then
-            PROJECT_DIR="."
+          if [ -f package.json ]; then
+            echo "PROJECT_DIR=." >> $GITHUB_ENV
+          elif [ -f nexus150_patch/package.json ]; then
+            echo "PROJECT_DIR=nexus150_patch" >> $GITHUB_ENV
           else
-            echo "Procurando projeto..."
-            CONFIG=$(find . -type f \
-              -name capacitor.config.json \
-              -not -path "*/node_modules/*" \
-              -not -path "*/.git/*" \
-              -print -quit)
-
-            if [ -z "$CONFIG" ]; then
-              echo "ERRO: Projeto NEXT 150 não encontrado."
-              echo "Extraia o ZIP e envie a pasta NEXT150_PROJETO."
-              exit 1
-            fi
-
-            PROJECT_DIR=$(dirname "$CONFIG")
+            echo "ERRO: package.json não encontrado"
+            exit 1
           fi
 
-          echo "Projeto encontrado: $PROJECT_DIR"
-          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+      - name: Instalar dependências
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: npm install
 
-          test -f "$PROJECT_DIR/www/index.html"
-          test -f "$PROJECT_DIR/www/game.js"
+      - name: Criar plataforma Android
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: npx cap add android
 
-      - name: Instalar Capacitor
+      - name: Sincronizar jogo
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: npx cap sync android
+
+      - name: Compilar APK
+        working-directory: ${{ env.PROJECT_DIR }}/android
         run: |
-          cd "$PROJECT_DIR"
-          npm init -y
-          npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
-
-      - name: Criar Android
-        run: |
-          cd "$PROJECT_DIR"
-
-          if [ ! -d android ]; then
-            npx cap add android
-          fi
-
-          npx cap sync android
-
-      - name: Configurar horizontal
-        run: |
-          python3 - <<'PY'
-          import os
-          import xml.etree.ElementTree as ET
-
-          path = os.environ["PROJECT_DIR"] + "/android/app/src/main/AndroidManifest.xml"
-          tree = ET.parse(path)
-          root = tree.getroot()
-
-          ns = "{http://schemas.android.com/apk/res/android}"
-          for activity in root.findall("application/activity"):
-              filters = activity.findall("intent-filter")
-              for f in filters:
-                  actions = [x.get(ns + "name") for x in f.findall("action")]
-                  if "android.intent.action.MAIN" in actions:
-                      activity.set(ns + "screenOrientation", "landscape")
-
-          tree.write(path, encoding="utf-8", xml_declaration=True)
-          print("Tela horizontal configurada.")
-          PY
-
-      - name: Configurar Gradle
-        uses: gradle/actions/setup-gradle@v4
-
-      - name: Gerar APK
-        run: |
-          cd "$PROJECT_DIR/android"
           chmod +x gradlew
           ./gradlew assembleDebug
 
-      - name: Publicar APK
+      - name: Disponibilizar APK
         uses: actions/upload-artifact@v4
         with:
-          name: NEXT-150-APK
+          name: NEXUS150-APK
           path: ${{ env.PROJECT_DIR }}/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
-          
+          retention-days: 30
