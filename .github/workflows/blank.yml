@@ -1,5 +1,5 @@
 
-name: NEXUS 150 - APK E ICON CORRIGIDOS
+name: NEXUS 150 - TELA TOTAL E CONTINUAR
 
 on:
   workflow_dispatch:
@@ -32,10 +32,10 @@ jobs:
         run: |
           set -e
 
-          ZIP=$(find . -type f -name "NEXUS150_FONTE_RECUPERADA_CORRIGIDA.zip" | head -n 1)
+          ZIP=$(find . -type f -name "NEXUS150_FULLSCREEN_CONTINUE.zip" | head -n 1)
 
           if [ -z "$ZIP" ]; then
-            echo "ZIP da fonte nao encontrado!"
+            echo "ZIP da fonte atualizada nao encontrado!"
             find . -maxdepth 4 -type f
             exit 1
           fi
@@ -47,29 +47,23 @@ jobs:
 
           if [ -z "$ROOT" ]; then
             echo "package.json nao encontrado!"
+            find projeto -maxdepth 5 -type f
             exit 1
           fi
 
           echo "ROOT=$ROOT" >> "$GITHUB_ENV"
-          echo "Projeto encontrado: $ROOT"
+          echo "Fonte localizada: $ROOT"
 
-      - name: Instalar dependencias e Capacitor CLI
+      - name: Instalar dependencias
         run: |
           set -e
-
           cd "$ROOT"
-
           npm install
-
           npm install --save-dev @capacitor/cli@6.2.0
 
-          echo "Capacitor CLI instalado."
-          npx cap --version
-
-      - name: Criar e sincronizar Android
+      - name: Preparar Android
         run: |
           set -e
-
           cd "$ROOT"
 
           if [ ! -d android ]; then
@@ -78,105 +72,17 @@ jobs:
 
           npx cap sync android
 
-      - name: Gerar icones oficiais do NEXUS 150
+      - name: Configurar tela total e orientacao
         run: |
           set -e
-
-          cd "$ROOT"
-
-          python <<'PY'
-          from PIL import Image
-          from pathlib import Path
-
-          src = Path("assets/icon/nexus150.png")
-
-          if not src.exists():
-              raise SystemExit("Icone original nao encontrado: assets/icon/nexus150.png")
-
-          img = Image.open(src).convert("RGBA")
-
-          res = Path("android/app/src/main/res")
-
-          sizes = {
-              "mipmap-mdpi": 48,
-              "mipmap-hdpi": 72,
-              "mipmap-xhdpi": 96,
-              "mipmap-xxhdpi": 144,
-              "mipmap-xxxhdpi": 192
-          }
-
-          for folder, size in sizes.items():
-              dest = res / folder
-              dest.mkdir(parents=True, exist_ok=True)
-
-              icon = img.resize((size, size), Image.Resampling.LANCZOS)
-
-              icon.save(dest / "ic_launcher.png")
-              icon.save(dest / "ic_launcher_round.png")
-
-          # Icones adaptativos
-          adaptive_sizes = {
-              "mipmap-mdpi": 108,
-              "mipmap-hdpi": 162,
-              "mipmap-xhdpi": 216,
-              "mipmap-xxhdpi": 324,
-              "mipmap-xxxhdpi": 432
-          }
-
-          for folder, size in adaptive_sizes.items():
-              dest = res / folder
-              dest.mkdir(parents=True, exist_ok=True)
-
-              canvas = Image.new("RGBA", (size, size), (0, 0, 0, 255))
-
-              artwork_size = int(size * 0.82)
-
-              artwork = img.resize(
-                  (artwork_size, artwork_size),
-                  Image.Resampling.LANCZOS
-              )
-
-              x = (size - artwork_size) // 2
-              y = (size - artwork_size) // 2
-
-              canvas.alpha_composite(artwork, (x, y))
-              canvas.save(dest / "ic_launcher_foreground.png")
-
-          print("Todos os icones NEXUS 150 foram gerados.")
-          PY
-
-      - name: Corrigir Manifest e orientacao
-        run: |
-          set -e
-
           cd "$ROOT"
 
           python <<'PY'
           from pathlib import Path
           import re
 
-          p = Path("android/app/src/main/AndroidManifest.xml")
-          s = p.read_text()
-
-          s = re.sub(
-              r'android:icon="[^"]*"',
-              'android:icon="@mipmap/ic_launcher"',
-              s
-          )
-
-          s = re.sub(
-              r'android:roundIcon="[^"]*"',
-              'android:roundIcon="@mipmap/ic_launcher_round"',
-              s
-          )
-
-          if 'android:roundIcon=' not in s:
-              s = s.replace(
-                  'android:icon="@mipmap/ic_launcher"',
-                  'android:icon="@mipmap/ic_launcher" '
-                  'android:roundIcon="@mipmap/ic_launcher_round"',
-                  1
-              )
+          manifest = Path("android/app/src/main/AndroidManifest.xml")
+          s = manifest.read_text()
 
           s = re.sub(
               r'android:screenOrientation="[^"]*"',
@@ -191,22 +97,25 @@ jobs:
                   1
               )
 
-          p.write_text(s)
-
-          print("Manifest corrigido.")
+          manifest.write_text(s)
+          print("Orientacao horizontal configurada.")
           PY
+
+      - name: Sincronizar tela total
+        run: |
+          set -e
+          cd "$ROOT"
+          npx cap sync android
 
       - name: Compilar APK
         run: |
           set -e
-
           cd "$ROOT/android"
 
           chmod +x gradlew
-
           ./gradlew clean assembleDebug
 
-      - name: Preparar APK para download
+      - name: Preparar APK
         run: |
           set -e
 
@@ -220,14 +129,13 @@ jobs:
             exit 1
           fi
 
-          cp "$APK" entrega/NEXUS150-ATUALIZADO.apk
-
+          cp "$APK" entrega/NEXUS150-TELA-TOTAL.apk
           ls -lh entrega/
 
       - name: Disponibilizar APK
         uses: actions/upload-artifact@v4
         with:
-          name: NEXUS150-APK-FINAL
-          path: entrega/NEXUS150-ATUALIZADO.apk
+          name: NEXUS150-TELA-TOTAL
+          path: entrega/NEXUS150-TELA-TOTAL.apk
           retention-days: 7
           
