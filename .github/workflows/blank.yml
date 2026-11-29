@@ -1,5 +1,5 @@
 
-name: NEXUS 150 - CORREÇÃO DO ÍCONE APK
+name: NEXUS 150 - APK ATUALIZADO
 
 on:
   workflow_dispatch:
@@ -12,115 +12,96 @@ jobs:
       - name: Baixar repositorio
         uses: actions/checkout@v4
 
-      - name: Configurar Java
+      - name: Configurar Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
 
-      - name: Configurar Node
+      - name: Configurar Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 20
 
-      - name: Preparar Python
+      - name: Instalar Python e Pillow
         run: |
           python -m pip install --upgrade pip
           pip install pillow
 
-      - name: Encontrar e extrair fonte NEXUS 150
+      - name: Extrair fonte recuperada
         run: |
           set -e
 
-          ZIP=$(find . -type f -name "NEXUS150_ICON_10000COINS.zip" | head -n 1)
+          ZIP=$(find . -type f -name "NEXUS150_FONTE_RECUPERADA_CORRIGIDA.zip" | head -n 1)
 
           if [ -z "$ZIP" ]; then
-            echo "ZIP da fonte NEXUS 150 nao encontrado"
+            echo "ZIP da fonte recuperada nao encontrado"
             find . -maxdepth 4 -type f
             exit 1
           fi
 
-          echo "Fonte encontrada: $ZIP"
+          mkdir -p projeto
+          unzip -o "$ZIP" -d projeto
 
-          mkdir -p fonte
-          unzip -o "$ZIP" -d fonte
-
-          ROOT=$(find fonte -name package.json -printf '%h\n' | head -n 1)
+          ROOT=$(find projeto -name package.json -printf '%h\n' | head -n 1)
 
           if [ -z "$ROOT" ]; then
-            echo "package.json nao encontrado dentro do ZIP"
-            find fonte -maxdepth 5 -type f
+            echo "package.json nao encontrado"
+            find projeto -maxdepth 5 -type f
             exit 1
           fi
 
-          echo "Projeto encontrado em: $ROOT"
-
-          mkdir -p projeto
-
-          cp -r "$ROOT"/* projeto/
-
-          if [ -d "$ROOT"/.[!.]* ]; then
-            cp -r "$ROOT"/.[!.]* projeto/ 2>/dev/null || true
-          fi
+          echo "Projeto encontrado em $ROOT"
+          echo "ROOT=$ROOT" >> $GITHUB_ENV
 
       - name: Instalar dependencias
-        working-directory: projeto
         run: |
+          cd "$ROOT"
           npm install
 
-      - name: Preparar plataforma Android existente
-        working-directory: projeto
+      - name: Preparar Capacitor
         run: |
           set -e
+          cd "$ROOT"
 
           if [ ! -d android ]; then
-            echo "A pasta Android nao existe. Criando plataforma..."
             npx cap add android
-          else
-            echo "Android existente encontrado. Preservando projeto."
           fi
 
           npx cap sync android
 
       - name: Gerar icones Android
-        working-directory: projeto
         run: |
           set -e
+          cd "$ROOT"
 
           python <<'PY'
           from PIL import Image
           from pathlib import Path
 
-          root = Path(".")
+          base = Path(".")
           candidates = [
-              root / "www" / "app-icon.png",
-              root / "www" / "icon.png",
-              root / "www" / "icon-round.png",
-              root / "www" / "assets" / "icon.png",
-              root / "www" / "assets" / "app-icon.png",
-              root / "app-icon.png",
-              root / "icon.png",
+              base / "www" / "app-icon.png",
+              base / "www" / "icon.png",
+              base / "www" / "icon-round.png",
+              base / "www" / "assets" / "icon.png",
+              base / "app-icon.png",
+              base / "icon.png",
           ]
 
           icon = next((p for p in candidates if p.exists()), None)
 
           if icon is None:
-              for p in root.rglob("*.png"):
-                  if "icon" in p.name.lower() and "android" not in str(p).lower():
+              for p in base.rglob("*.png"):
+                  if "icon" in p.name.lower():
                       icon = p
                       break
 
           if icon is None:
-              print("ERRO: imagem do icone nao encontrada.")
-              for p in root.rglob("*"):
-                  if p.is_file():
-                      print(p)
-              raise SystemExit(1)
-
-          print(f"Icone encontrado: {icon}")
+              raise SystemExit("Imagem do icone nao encontrada.")
 
           img = Image.open(icon).convert("RGBA")
-          res = root / "android" / "app" / "src" / "main" / "res"
+          res = base / "android/app/src/main/res"
 
           sizes = {
               "mipmap-mdpi": 48,
@@ -138,15 +119,13 @@ jobs:
               resized.save(dest / "ic_launcher.png")
               resized.save(dest / "ic_launcher_round.png")
 
-          print("Icones gerados com sucesso.")
+          print("Icones criados.")
           PY
 
-      - name: Corrigir Manifest Android
-        working-directory: projeto
+      - name: Atualizar Manifest
         run: |
           set -e
-
-          MANIFEST="android/app/src/main/AndroidManifest.xml"
+          cd "$ROOT"
 
           python <<'PY'
           from pathlib import Path
@@ -175,54 +154,37 @@ jobs:
                   1
               )
 
-          s = re.sub(
-              r'android:screenOrientation="[^"]*"',
-              'android:screenOrientation="landscape"',
-              s
-          )
-
-          if 'android:screenOrientation=' not in s:
-              s = s.replace(
-                  '<activity',
-                  '<activity android:screenOrientation="landscape"',
-                  1
-              )
-
           p.write_text(s)
           print("Manifest atualizado.")
           PY
 
       - name: Compilar APK
-        working-directory: projeto
         run: |
           set -e
+          cd "$ROOT/android"
 
-          chmod +x android/gradlew
-
-          cd android
-
+          chmod +x gradlew
           ./gradlew clean assembleDebug
 
-      - name: Localizar APK
+      - name: Copiar APK
         run: |
           set -e
-
           mkdir -p saida
 
-          APK=$(find projeto/android/app/build/outputs/apk/debug \
+          APK=$(find "$ROOT/android/app/build/outputs/apk/debug" \
             -name "*.apk" -type f | head -n 1)
 
           if [ -z "$APK" ]; then
-            echo "APK nao encontrado"
+            echo "APK nao encontrado."
             exit 1
           fi
 
-          cp "$APK" saida/NEXUS150-ICON-FINAL.apk
+          cp "$APK" saida/NEXUS150-ATUALIZADO.apk
 
       - name: Disponibilizar APK
         uses: actions/upload-artifact@v4
         with:
-          name: NEXUS150-ICON-FINAL
-          path: saida/NEXUS150-ICON-FINAL.apk
+          name: NEXUS150-ATUALIZADO
+          path: saida/NEXUS150-ATUALIZADO.apk
           retention-days: 7
           
