@@ -1,5 +1,5 @@
 
-name: NEXUS 150 - APK Nova Abertura
+name: NEXUS 150 - APK Atualizado
 
 on:
   workflow_dispatch:
@@ -12,37 +12,37 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Baixar repositorio
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Configurar Java
+      - name: Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Configurar Node
+      - name: Node 20
         uses: actions/setup-node@v4
         with:
           node-version: '20'
 
-      - name: Localizar e preparar fonte
+      - name: Preparar fonte do jogo
         shell: bash
         run: |
           set -e
+          mkdir -p source
 
-          mkdir -p build-source
-
-          if [ -f package.json ] && [ -f www/index.html ]; then
-            cp -a . build-source/
-            echo "Fonte encontrada na raiz."
+          if [ -f package.json ] && [ -d www ]; then
+            cp package.json source/
+            cp capacitor.config.json source/
+            cp -a www source/
           else
-            ZIP=$(find . -type f -name "*.zip" \
-              ! -path "./build-source/*" \
-              ! -path "./node_modules/*" | head -n 1)
+            ZIP=$(find . -type f -name '*.zip' \
+              ! -iname '*apk*' \
+              ! -path './source/*' | head -n 1)
 
             if [ -z "$ZIP" ]; then
-              echo "ERRO: Nenhum ZIP da fonte encontrado."
+              echo "ERRO: ZIP da fonte não encontrado."
               exit 1
             fi
 
@@ -50,74 +50,81 @@ jobs:
             mkdir -p extracted
             unzip -q "$ZIP" -d extracted
 
-            SOURCE=$(find extracted -type f -name "package.json" \
-              -not -path "*/node_modules/*" | head -n 1)
+            PKG=$(find extracted -type f -name package.json \
+              ! -path '*/node_modules/*' | head -n 1)
 
-            if [ -z "$SOURCE" ]; then
-              echo "ERRO: package.json não encontrado dentro do ZIP."
+            if [ -z "$PKG" ]; then
+              echo "ERRO: package.json não encontrado."
               exit 1
             fi
 
-            ROOT=$(dirname "$SOURCE")
-            cp -a "$ROOT"/. build-source/
+            ROOT=$(dirname "$PKG")
 
-            echo "Fonte extraída de: $ROOT"
+            test -f "$ROOT/capacitor.config.json"
+            test -d "$ROOT/www"
+
+            cp "$ROOT/package.json" source/
+            cp "$ROOT/capacitor.config.json" source/
+            cp -a "$ROOT/www" source/
           fi
 
-      - name: Validar arquivos
-        run: |
-          set -e
-          cd build-source
-          test -f package.json
-          test -f capacitor.config.json
-          test -f www/index.html
-          test -f www/game.js
-          test -f www/style.css
-          test -f www/welcome.png
-          echo "Todos os arquivos encontrados."
+          test -f source/package.json
+          test -f source/capacitor.config.json
+          test -f source/www/index.html
+          test -f source/www/game.js
+          test -f source/www/style.css
+          test -f source/www/welcome.png
+
+          node --check source/www/game.js
+
+          echo "Fonte preparada com sucesso!"
 
       - name: Instalar dependencias
-        working-directory: build-source
+        working-directory: source
         run: npm install
 
-      - name: Criar Android
-        working-directory: build-source
+      - name: Adicionar Android
+        working-directory: source
         run: npx cap add android
 
       - name: Sincronizar Capacitor
-        working-directory: build-source
+        working-directory: source
         run: npx cap sync android
 
       - name: Configurar tela horizontal
-        working-directory: build-source
-        shell: bash
+        working-directory: source
         run: |
           python3 - <<'PY'
           from pathlib import Path
+          import xml.etree.ElementTree as ET
 
           p = Path("android/app/src/main/AndroidManifest.xml")
-          s = p.read_text()
+          tree = ET.parse(p)
+          root = tree.getroot()
 
-          s = s.replace(
-              'android:name=".MainActivity"',
-              'android:name=".MainActivity" android:screenOrientation="landscape"'
-          )
+          ns = "{http://schemas.android.com/apk/res/android}"
 
-          p.write_text(s)
-          print("Orientação horizontal configurada.")
+          for activity in root.iter("activity"):
+              if "MainActivity" in activity.get(ns + "name", ""):
+                  activity.set(ns + "screenOrientation", "landscape")
+
+          ET.register_namespace("android",
+              "http://schemas.android.com/apk/res/android")
+
+          tree.write(p, encoding="utf-8", xml_declaration=True)
           PY
 
       - name: Compilar APK
-        working-directory: build-source/android
+        working-directory: source/android
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug
 
-      - name: Salvar APK
+      - name: Publicar APK
         uses: actions/upload-artifact@v4
         with:
-          name: NEXUS150-APK
-          path: build-source/android/app/build/outputs/apk/debug/app-debug.apk
+          name: NEXUS150-APK-ATUALIZADO
+          path: source/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
           
