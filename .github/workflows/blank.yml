@@ -1,5 +1,5 @@
 
-name: NEXUS 150 - REMOVER SPLASH E CONTINUAR VIDAS
+name: NEXUS 150 - ICON E ABERTURA AJUSTADA
 
 on:
   workflow_dispatch:
@@ -23,19 +23,19 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Preparar Python
+      - name: Instalar Pillow
         run: |
           python -m pip install --upgrade pip
           pip install pillow
 
-      - name: Extrair fonte NEXUS 150
+      - name: Extrair fonte atualizada
         run: |
           set -e
 
-          ZIP=$(find . -type f -name "NEXUS150_SEM_SPLASH_CONTINUAR_VIDAS.zip" | head -n 1)
+          ZIP=$(find . -type f -name "NEXUS150_ICON_ABERTURA_AJUSTADA.zip" | head -n 1)
 
           if [ -z "$ZIP" ]; then
-            echo "ZIP atualizado nao encontrado!"
+            echo "ZIP da fonte nao encontrado!"
             find . -maxdepth 4 -type f
             exit 1
           fi
@@ -52,7 +52,7 @@ jobs:
           fi
 
           echo "ROOT=$ROOT" >> "$GITHUB_ENV"
-          echo "Fonte encontrada: $ROOT"
+          echo "Fonte localizada: $ROOT"
 
       - name: Instalar dependencias
         run: |
@@ -74,34 +74,64 @@ jobs:
 
           npx cap sync android
 
-      - name: Remover splash nativa e ajustar carregamento
+      - name: Restaurar icone NEXUS 150
         run: |
           set -e
           cd "$ROOT"
 
           python <<'PY'
+          from PIL import Image
           from pathlib import Path
 
-          base = Path("android/app/src/main/res")
+          candidates = [
+              Path("assets/icon/nexus150.png"),
+              Path("www/assets/icon/nexus150.png"),
+              Path("www/icon.png"),
+              Path("www/app-icon.png"),
+              Path("icon.png"),
+              Path("app-icon.png")
+          ]
 
-          for folder in base.glob("values*"):
-              if not folder.is_dir():
-                  continue
+          src = next((p for p in candidates if p.exists()), None)
 
-              for xml in folder.glob("styles.xml"):
-                  content = xml.read_text()
+          if src is None:
+              for p in Path(".").rglob("*.png"):
+                  if "icon" in p.name.lower():
+                      src = p
+                      break
 
-                  content = content.replace(
-                  '<item name="android:windowBackground">@drawable/splash</item>',
-                  '<item name="android:windowBackground">@android:color/black</item>'
-                  )
+          if src is None:
+              raise SystemExit("Imagem do icone nao encontrada.")
 
-                  xml.write_text(content)
+          print(f"Icone utilizado: {src}")
 
-          print("Splash nativa ajustada.")
+          img = Image.open(src).convert("RGBA")
+          res = Path("android/app/src/main/res")
+
+          sizes = {
+              "mipmap-mdpi": 48,
+              "mipmap-hdpi": 72,
+              "mipmap-xhdpi": 96,
+              "mipmap-xxhdpi": 144,
+              "mipmap-xxxhdpi": 192
+          }
+
+          for folder, size in sizes.items():
+              dest = res / folder
+              dest.mkdir(parents=True, exist_ok=True)
+
+              icon = img.resize(
+                  (size, size),
+                  Image.Resampling.LANCZOS
+              )
+
+              icon.save(dest / "ic_launcher.png")
+              icon.save(dest / "ic_launcher_round.png")
+
+          print("Icones restaurados.")
           PY
 
-      - name: Configurar orientacao horizontal
+      - name: Configurar Manifest do icone
         run: |
           set -e
           cd "$ROOT"
@@ -114,21 +144,39 @@ jobs:
           s = p.read_text()
 
           s = re.sub(
-              r'android:screenOrientation="[^"]*"',
-              'android:screenOrientation="landscape"',
+              r'android:icon="[^"]*"',
+              'android:icon="@mipmap/ic_launcher"',
               s
           )
 
-          if 'android:screenOrientation=' not in s:
+          s = re.sub(
+              r'android:roundIcon="[^"]*"',
+              'android:roundIcon="@mipmap/ic_launcher_round"',
+              s
+          )
+
+          if 'android:roundIcon=' not in s:
               s = s.replace(
-                  '<activity',
-                  '<activity android:screenOrientation="landscape"',
+                  'android:icon="@mipmap/ic_launcher"',
+                  'android:icon="@mipmap/ic_launcher" '
+                  'android:roundIcon="@mipmap/ic_launcher_round"',
                   1
               )
 
           p.write_text(s)
-          print("Orientacao horizontal mantida.")
+          print("Manifest atualizado.")
           PY
+
+      - name: Conferir abertura
+        run: |
+          set -e
+          cd "$ROOT"
+
+          echo "Arquivos de abertura encontrados:"
+          find www -type f 2>/dev/null | head -n 100 || true
+
+          echo "Verificando ajuste proporcional:"
+          grep -R "object-fit: contain" www 2>/dev/null || true
 
       - name: Compilar APK
         run: |
@@ -152,12 +200,12 @@ jobs:
             exit 1
           fi
 
-          cp "$APK" entrega/NEXUS150-SEM-SPLASH.apk
+          cp "$APK" entrega/NEXUS150-ICON-ABERTURA.apk
 
       - name: Disponibilizar APK
         uses: actions/upload-artifact@v4
         with:
-          name: NEXUS150-SEM-SPLASH
-          path: entrega/NEXUS150-SEM-SPLASH.apk
+          name: NEXUS150-ICON-ABERTURA
+          path: entrega/NEXUS150-ICON-ABERTURA.apk
           retention-days: 7
           
