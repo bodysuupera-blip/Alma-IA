@@ -1,5 +1,5 @@
 
-name: NEXUS 150 - APK ATUALIZADO
+name: NEXUS 150 - APK E ICON CORRIGIDOS
 
 on:
   workflow_dispatch:
@@ -9,33 +9,33 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Baixar repositorio
+      - name: Checkout
         uses: actions/checkout@v4
 
       - name: Configurar Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 17
+          java-version: '17'
 
-      - name: Configurar Node.js
+      - name: Configurar Node 20
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: '20'
 
       - name: Instalar Python e Pillow
         run: |
           python -m pip install --upgrade pip
           pip install pillow
 
-      - name: Extrair fonte recuperada
+      - name: Extrair fonte NEXUS 150
         run: |
           set -e
 
           ZIP=$(find . -type f -name "NEXUS150_FONTE_RECUPERADA_CORRIGIDA.zip" | head -n 1)
 
           if [ -z "$ZIP" ]; then
-            echo "ZIP da fonte recuperada nao encontrado"
+            echo "ZIP da fonte nao encontrado!"
             find . -maxdepth 4 -type f
             exit 1
           fi
@@ -46,22 +46,30 @@ jobs:
           ROOT=$(find projeto -name package.json -printf '%h\n' | head -n 1)
 
           if [ -z "$ROOT" ]; then
-            echo "package.json nao encontrado"
-            find projeto -maxdepth 5 -type f
+            echo "package.json nao encontrado!"
             exit 1
           fi
 
-          echo "Projeto encontrado em $ROOT"
-          echo "ROOT=$ROOT" >> $GITHUB_ENV
+          echo "ROOT=$ROOT" >> "$GITHUB_ENV"
+          echo "Projeto encontrado: $ROOT"
 
-      - name: Instalar dependencias
-        run: |
-          cd "$ROOT"
-          npm install
-
-      - name: Preparar Capacitor
+      - name: Instalar dependencias e Capacitor CLI
         run: |
           set -e
+
+          cd "$ROOT"
+
+          npm install
+
+          npm install --save-dev @capacitor/cli@6.2.0
+
+          echo "Capacitor CLI instalado."
+          npx cap --version
+
+      - name: Criar e sincronizar Android
+        run: |
+          set -e
+
           cd "$ROOT"
 
           if [ ! -d android ]; then
@@ -70,61 +78,77 @@ jobs:
 
           npx cap sync android
 
-      - name: Gerar icones Android
+      - name: Gerar icones oficiais do NEXUS 150
         run: |
           set -e
+
           cd "$ROOT"
 
           python <<'PY'
           from PIL import Image
           from pathlib import Path
 
-          base = Path(".")
-          candidates = [
-              base / "www" / "app-icon.png",
-              base / "www" / "icon.png",
-              base / "www" / "icon-round.png",
-              base / "www" / "assets" / "icon.png",
-              base / "app-icon.png",
-              base / "icon.png",
-          ]
+          src = Path("assets/icon/nexus150.png")
 
-          icon = next((p for p in candidates if p.exists()), None)
+          if not src.exists():
+              raise SystemExit("Icone original nao encontrado: assets/icon/nexus150.png")
 
-          if icon is None:
-              for p in base.rglob("*.png"):
-                  if "icon" in p.name.lower():
-                      icon = p
-                      break
+          img = Image.open(src).convert("RGBA")
 
-          if icon is None:
-              raise SystemExit("Imagem do icone nao encontrada.")
-
-          img = Image.open(icon).convert("RGBA")
-          res = base / "android/app/src/main/res"
+          res = Path("android/app/src/main/res")
 
           sizes = {
               "mipmap-mdpi": 48,
               "mipmap-hdpi": 72,
               "mipmap-xhdpi": 96,
               "mipmap-xxhdpi": 144,
-              "mipmap-xxxhdpi": 192,
+              "mipmap-xxxhdpi": 192
           }
 
           for folder, size in sizes.items():
               dest = res / folder
               dest.mkdir(parents=True, exist_ok=True)
 
-              resized = img.resize((size, size), Image.Resampling.LANCZOS)
-              resized.save(dest / "ic_launcher.png")
-              resized.save(dest / "ic_launcher_round.png")
+              icon = img.resize((size, size), Image.Resampling.LANCZOS)
 
-          print("Icones criados.")
+              icon.save(dest / "ic_launcher.png")
+              icon.save(dest / "ic_launcher_round.png")
+
+          # Icones adaptativos
+          adaptive_sizes = {
+              "mipmap-mdpi": 108,
+              "mipmap-hdpi": 162,
+              "mipmap-xhdpi": 216,
+              "mipmap-xxhdpi": 324,
+              "mipmap-xxxhdpi": 432
+          }
+
+          for folder, size in adaptive_sizes.items():
+              dest = res / folder
+              dest.mkdir(parents=True, exist_ok=True)
+
+              canvas = Image.new("RGBA", (size, size), (0, 0, 0, 255))
+
+              artwork_size = int(size * 0.82)
+
+              artwork = img.resize(
+                  (artwork_size, artwork_size),
+                  Image.Resampling.LANCZOS
+              )
+
+              x = (size - artwork_size) // 2
+              y = (size - artwork_size) // 2
+
+              canvas.alpha_composite(artwork, (x, y))
+              canvas.save(dest / "ic_launcher_foreground.png")
+
+          print("Todos os icones NEXUS 150 foram gerados.")
           PY
 
-      - name: Atualizar Manifest
+      - name: Corrigir Manifest e orientacao
         run: |
           set -e
+
           cd "$ROOT"
 
           python <<'PY'
@@ -154,37 +178,56 @@ jobs:
                   1
               )
 
+          s = re.sub(
+              r'android:screenOrientation="[^"]*"',
+              'android:screenOrientation="landscape"',
+              s
+          )
+
+          if 'android:screenOrientation=' not in s:
+              s = s.replace(
+                  '<activity',
+                  '<activity android:screenOrientation="landscape"',
+                  1
+              )
+
           p.write_text(s)
-          print("Manifest atualizado.")
+
+          print("Manifest corrigido.")
           PY
 
       - name: Compilar APK
         run: |
           set -e
+
           cd "$ROOT/android"
 
           chmod +x gradlew
+
           ./gradlew clean assembleDebug
 
-      - name: Copiar APK
+      - name: Preparar APK para download
         run: |
           set -e
-          mkdir -p saida
 
-          APK=$(find "$ROOT/android/app/build/outputs/apk/debug" \
-            -name "*.apk" -type f | head -n 1)
+          mkdir -p entrega
 
-          if [ -z "$APK" ]; then
-            echo "APK nao encontrado."
+          APK="$ROOT/android/app/build/outputs/apk/debug/app-debug.apk"
+
+          if [ ! -f "$APK" ]; then
+            echo "APK nao foi gerado!"
+            find "$ROOT/android/app/build/outputs" -type f
             exit 1
           fi
 
-          cp "$APK" saida/NEXUS150-ATUALIZADO.apk
+          cp "$APK" entrega/NEXUS150-ATUALIZADO.apk
+
+          ls -lh entrega/
 
       - name: Disponibilizar APK
         uses: actions/upload-artifact@v4
         with:
-          name: NEXUS150-ATUALIZADO
-          path: saida/NEXUS150-ATUALIZADO.apk
+          name: NEXUS150-APK-FINAL
+          path: entrega/NEXUS150-ATUALIZADO.apk
           retention-days: 7
           
