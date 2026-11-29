@@ -1,5 +1,5 @@
 
-name: NEXUS 150 - RECUPERAR FONTE E GERAR APK
+name: NEXUS 150 - APK CORRIGIDO
 
 on:
   workflow_dispatch:
@@ -25,99 +25,99 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - name: Configurar Node.js
+      - name: Configurar Node.js 20
         uses: actions/setup-node@v4
         with:
           node-version: 20
 
-      - name: Localizar e extrair fonte recuperada
+      - name: Recuperar fonte original
         shell: bash
         run: |
           set -e
 
-          ZIP=$(find . -type f -name "NEXUS150_FONTE_RECUPERADA_APK.zip" | head -n 1)
+          ZIP=$(find . -maxdepth 3 -type f \
+            -name "NEXUS150_FONTE_RECUPERADA_APK.zip" \
+            | head -n 1)
 
           if [ -z "$ZIP" ]; then
-            ZIP=$(find . -type f -name "*.zip" | head -n 1)
-          fi
-
-          if [ -z "$ZIP" ]; then
-            echo "Nenhum ZIP de fonte encontrado."
+            echo "ERRO: Coloque o ZIP da fonte original na raiz do repositório."
             exit 1
           fi
 
-          mkdir -p recovered
-          unzip -oq "$ZIP" -d recovered
+          mkdir -p extracted www
 
-          PKG=$(find recovered -type f -name package.json | head -n 1)
+          unzip -oq "$ZIP" -d extracted
 
-          if [ -z "$PKG" ]; then
-            echo "Criando package.json para fonte HTML recuperada"
+          INDEX=$(find extracted -type f -name "index.html" | head -n 1)
 
-            ROOT=$(dirname "$(find recovered -type f -name index.html | head -n 1)")
+          if [ -z "$INDEX" ]; then
+            echo "ERRO: index.html não encontrado dentro da fonte."
+            exit 1
+          fi
 
-            if [ -z "$ROOT" ] || [ "$ROOT" = "recovered" ]; then
-              ROOT="recovered"
-            fi
+          SOURCE_DIR=$(dirname "$INDEX")
 
-            mkdir -p "$ROOT"
+          echo "Fonte encontrada: $SOURCE_DIR"
 
-            cat > "$ROOT/package.json" <<'EOF'
+          cp -a "$SOURCE_DIR"/. www/
+
+          if [ ! -f www/game.js ]; then
+            echo "Aviso: game.js não encontrado na raiz www."
+            find www -maxdepth 3 -type f
+          fi
+
+      - name: Criar package.json
+        run: |
+          cat > package.json <<'EOF'
           {
             "name": "nexus150",
             "version": "1.0.0",
             "private": true,
             "scripts": {
-              "build": "echo Build web concluido"
+              "build": "echo NEXUS150 pronto"
             },
             "dependencies": {
-              "@capacitor/core": "^6.2.0"
+              "@capacitor/core": "6.2.0"
             },
             "devDependencies": {
-              "@capacitor/cli": "^6.2.0",
-              "@capacitor/android": "^6.2.0"
+              "@capacitor/cli": "6.2.0",
+              "@capacitor/android": "6.2.0"
             }
-            }
+          }
           EOF
 
-            PKG="$ROOT/package.json"
-          fi
-
-          PROJECT=$(dirname "$PKG")
-
-          echo "PROJECT=$PROJECT" >> $GITHUB_ENV
-
-          echo "Fonte localizada em: $PROJECT"
-          ls -la "$PROJECT"
+      - name: Criar configuração Capacitor
+        run: |
+          cat > capacitor.config.json <<'EOF'
+          {
+            "appId": "com.nexus150.game",
+            "appName": "NEXUS 150",
+            "webDir": "www",
+            "bundledWebRuntime": false
+          }
+          EOF
 
       - name: Instalar dependências
-        working-directory: recovered
         run: npm install
 
-      - name: Preparar Capacitor
-        working-directory: recovered
-        run: |
-          npx cap init Nexus150 com.nexus150.game --web-dir .
-
-      - name: Adicionar Android
-        working-directory: recovered
+      - name: Adicionar plataforma Android
         run: npx cap add android
 
       - name: Sincronizar Android
-        working-directory: recovered
         run: npx cap sync android
 
-      - name: Compilar APK
-        working-directory: recovered/android
-        run: |
-          chmod +x gradlew
-          ./gradlew assembleDebug
+      - name: Preparar Gradle
+        run: chmod +x android/gradlew
 
-      - name: Salvar APK
+      - name: Gerar APK
+        working-directory: android
+        run: ./gradlew assembleDebug
+
+      - name: Publicar APK
         uses: actions/upload-artifact@v4
         with:
           name: NEXUS150-APK
-          path: recovered/android/app/build/outputs/apk/debug/app-debug.apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
           
