@@ -1,5 +1,5 @@
 
-name: NEXUS 150 - VERTICAL E ICON FINAL
+name: NEXUS 150 - ICON VERTICAL CORRIGIDO
 
 on:
   workflow_dispatch:
@@ -52,7 +52,7 @@ jobs:
           done
 
           if [ -z "$FOUND" ]; then
-            echo "Nenhuma fonte de jogo encontrada."
+            echo "Fonte do jogo nao encontrada."
             ls -lh *.zip || true
             exit 1
           fi
@@ -63,9 +63,13 @@ jobs:
 
           ROOT=$(find projeto -name package.json -printf '%h\n' | head -n 1)
 
+          if [ -z "$ROOT" ]; then
+            echo "package.json nao encontrado."
+            exit 1
+          fi
+
           echo "ROOT=$ROOT" >> "$GITHUB_ENV"
-          echo "Fonte: $FOUND"
-          echo "Pasta: $ROOT"
+          echo "Fonte selecionada: $FOUND"
 
       - name: Instalar dependencias
         run: |
@@ -111,55 +115,52 @@ jobs:
               )
 
           p.write_text(s)
-          print("Vertical configurado.")
+          print("Orientacao vertical configurada.")
           PY
 
-      - name: Localizar imagem do icone
+      - name: Localizar icone
         run: |
           set -e
 
           ICON=""
 
-          for FILE in \
-            nexus150-icon.png \
-            icon.png \
-            app-icon.png \
-            NEXUS150.png
-          do
-            if [ -f "$FILE" ]; then
-              ICON="$FILE"
-              break
-            fi
-          done
-
-          if [ -z "$ICON" ]; then
-            ICON=$(find . -type f \( -iname "*.png" -o -iname "*.jpg" -o -iname "*.jpeg" \) \
-              ! -path "./projeto/*" \
-              ! -path "./.git/*" | head -n 1)
+          if [ -f nexus150-icon.png ]; then
+            ICON="$GITHUB_WORKSPACE/nexus150-icon.png"
+          else
+            for FILE in icon.png app-icon.png NEXUS150.png; do
+              if [ -f "$FILE" ]; then
+                ICON="$GITHUB_WORKSPACE/$FILE"
+                break
+              fi
+            done
           fi
 
           if [ -z "$ICON" ]; then
-            echo "Imagem nao encontrada no repositorio."
+            ICON=$(find "$GITHUB_WORKSPACE" -maxdepth 1 \
+              -type f \( -iname "*.png" -o -iname "*.jpg" -o -iname "*.jpeg" \) \
+              | head -n 1)
+          fi
+
+          if [ -z "$ICON" ]; then
+            echo "Icone nao encontrado."
             exit 1
           fi
 
-          mkdir -p "$ROOT/android/app/src/main/res/mipmap-xxxhdpi"
-          cp "$ICON" "$ROOT/android/app/src/main/res/mipmap-xxxhdpi/original-icon.png"
-
-          echo "Imagem selecionada: $ICON"
+          cp "$ICON" /tmp/nexus150_icon.png
+          echo "Icone guardado fora dos recursos Android."
 
       - name: Gerar icones Android
         run: |
           set -e
-
           cd "$ROOT"
 
           python <<'PY'
           from PIL import Image
           from pathlib import Path
 
-          src = Path("android/app/src/main/res/mipmap-xxxhdpi/original-icon.png")
-          img = Image.open(src).convert("RGBA")
+          img = Image.open("/tmp/nexus150_icon.png").convert("RGBA")
+
+          res = Path("android/app/src/main/res")
 
           sizes = {
               "mipmap-mdpi": 48,
@@ -169,20 +170,29 @@ jobs:
               "mipmap-xxxhdpi": 192
           }
 
-          res = Path("android/app/src/main/res")
-
           for folder, size in sizes.items():
               dest = res / folder
               dest.mkdir(parents=True, exist_ok=True)
 
-              icon = img.resize((size, size), Image.Resampling.LANCZOS)
+              icon = img.resize(
+                  (size, size),
+                  Image.Resampling.LANCZOS
+              )
+
               icon.save(dest / "ic_launcher.png")
               icon.save(dest / "ic_launcher_round.png")
 
-          print("Icones gerados.")
+          # Remove arquivos invalidos de tentativas anteriores
+          for folder in res.glob("mipmap-*"):
+              for name in ["original-icon.png", "original_icon.png"]:
+                  p = folder / name
+                  if p.exists():
+                      p.unlink()
+
+          print("Icones Android gerados sem nomes invalidos.")
           PY
 
-      - name: Configurar Manifest do icone
+      - name: Configurar Manifest
         run: |
           set -e
           cd "$ROOT"
@@ -207,14 +217,23 @@ jobs:
           )
 
           p.write_text(s)
-          print("Manifest do icone corrigido.")
+          print("Manifest atualizado.")
           PY
 
-      - name: Sincronizar
+      - name: Sincronizar Android
         run: |
           set -e
           cd "$ROOT"
           npx cap sync android
+
+      - name: Limpar recursos invalidos
+        run: |
+          set -e
+          cd "$ROOT"
+
+          find android/app/src/main/res -type f \
+            \( -name "original-icon.png" -o -name "original_icon.png" \) \
+            -delete
 
       - name: Compilar APK
         run: |
@@ -223,7 +242,7 @@ jobs:
           chmod +x gradlew
           ./gradlew clean assembleDebug
 
-      - name: Conferir APK
+      - name: Preparar APK
         run: |
           set -e
           mkdir -p entrega
@@ -232,6 +251,7 @@ jobs:
 
           if [ ! -f "$APK" ]; then
             echo "APK nao encontrado!"
+            find "$ROOT/android/app/build/outputs" -type f
             exit 1
           fi
 
@@ -241,7 +261,7 @@ jobs:
       - name: Disponibilizar APK
         uses: actions/upload-artifact@v4
         with:
-          name: NEXUS150-APK-FINAL
+          name: NEXUS150-APK-CORRIGIDO
           path: entrega/NEXUS150.apk
           retention-days: 7
           
