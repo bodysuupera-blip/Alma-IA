@@ -24,21 +24,39 @@ jobs:
           node-version: '20'
 
       - name: Instalar Pillow
-        run: |
-          python -m pip install --upgrade pip
-          pip install pillow
+        run: pip install pillow
 
-      - name: Extrair fonte atualizada
+      - name: Localizar e extrair fonte
         run: |
           set -e
 
-          ZIP=$(find . -type f -name "NEXUS150_ICON_ABERTURA_AJUSTADA.zip" | head -n 1)
+          ZIP=""
+
+          for FILE in \
+            NEXUS150_ICON_ABERTURA_AJUSTADA.zip \
+            NEXUS150-SEM-SPLASH.zip \
+            NEXUS150_SEM_SPLASH_CONTINUAR_VIDAS.zip \
+            NEXUS150_FONTE_RECUPERADA_CORRIGIDA.zip \
+            NEXUS150_NEXUS_ABERTURA.zip \
+            NEXUS150_ICON_10000COINS.zip
+          do
+            if [ -f "$FILE" ]; then
+              ZIP="$FILE"
+              break
+            fi
+          done
 
           if [ -z "$ZIP" ]; then
-            echo "ZIP da fonte nao encontrado!"
-            find . -maxdepth 4 -type f
+            ZIP=$(find . -maxdepth 2 -type f -name "*.zip" | head -n 1)
+          fi
+
+          if [ -z "$ZIP" ]; then
+            echo "Nenhuma fonte ZIP encontrada!"
+            ls -la
             exit 1
           fi
+
+          echo "Fonte selecionada: $ZIP"
 
           mkdir -p projeto
           unzip -o "$ZIP" -d projeto
@@ -46,13 +64,14 @@ jobs:
           ROOT=$(find projeto -name package.json -printf '%h\n' | head -n 1)
 
           if [ -z "$ROOT" ]; then
-            echo "package.json nao encontrado!"
+            echo "package.json nao encontrado na fonte!"
             find projeto -maxdepth 5 -type f
             exit 1
           fi
 
           echo "ROOT=$ROOT" >> "$GITHUB_ENV"
-          echo "Fonte localizada: $ROOT"
+
+          echo "Fonte extraida em: $ROOT"
 
       - name: Instalar dependencias
         run: |
@@ -60,16 +79,19 @@ jobs:
           cd "$ROOT"
 
           npm install
-
           npm install --save-dev @capacitor/cli@6.2.0
 
-      - name: Sincronizar Android
+          npx cap --version
+
+      - name: Preparar Android
         run: |
           set -e
           cd "$ROOT"
 
           if [ ! -d android ]; then
             npx cap add android
+          else
+            echo "Android existente encontrado."
           fi
 
           npx cap sync android
@@ -85,27 +107,32 @@ jobs:
 
           candidates = [
               Path("assets/icon/nexus150.png"),
-              Path("www/assets/icon/nexus150.png"),
+              Path("icon-reference.png"),
+              Path("assets/icon/icon.png"),
+              Path("www/assets/icon.png"),
               Path("www/icon.png"),
               Path("www/app-icon.png"),
-              Path("icon.png"),
-              Path("app-icon.png")
           ]
 
           src = next((p for p in candidates if p.exists()), None)
 
           if src is None:
-              for p in Path(".").rglob("*.png"):
-                  if "icon" in p.name.lower():
-                      src = p
-                      break
+              for p in Path(".").rglob("*"):
+                  if p.is_file() and "icon" in p.name.lower():
+                      try:
+                          Image.open(p)
+                          src = p
+                          break
+                      except:
+                          pass
 
           if src is None:
               raise SystemExit("Imagem do icone nao encontrada.")
 
-          print(f"Icone utilizado: {src}")
+          print("Imagem do icone:", src)
 
           img = Image.open(src).convert("RGBA")
+
           res = Path("android/app/src/main/res")
 
           sizes = {
@@ -113,7 +140,7 @@ jobs:
               "mipmap-hdpi": 72,
               "mipmap-xhdpi": 96,
               "mipmap-xxhdpi": 144,
-              "mipmap-xxxhdpi": 192
+              "mipmap-xxxhdpi": 192,
           }
 
           for folder, size in sizes.items():
@@ -128,10 +155,10 @@ jobs:
               icon.save(dest / "ic_launcher.png")
               icon.save(dest / "ic_launcher_round.png")
 
-          print("Icones restaurados.")
+          print("Icones gerados com sucesso.")
           PY
 
-      - name: Configurar Manifest do icone
+      - name: Corrigir Manifest
         run: |
           set -e
           cd "$ROOT"
@@ -167,16 +194,16 @@ jobs:
           print("Manifest atualizado.")
           PY
 
-      - name: Conferir abertura
+      - name: Verificar arquivos de abertura
         run: |
           set -e
           cd "$ROOT"
 
-          echo "Arquivos de abertura encontrados:"
-          find www -type f 2>/dev/null | head -n 100 || true
+          echo "Arquivos encontrados:"
+          find www -maxdepth 3 -type f
 
-          echo "Verificando ajuste proporcional:"
-          grep -R "object-fit: contain" www 2>/dev/null || true
+          echo "Verificando CSS:"
+          grep -n "object-fit" www/style.css || true
 
       - name: Compilar APK
         run: |
@@ -184,12 +211,12 @@ jobs:
           cd "$ROOT/android"
 
           chmod +x gradlew
-
           ./gradlew clean assembleDebug
 
       - name: Preparar APK
         run: |
           set -e
+
           mkdir -p entrega
 
           APK="$ROOT/android/app/build/outputs/apk/debug/app-debug.apk"
@@ -202,7 +229,7 @@ jobs:
 
           cp "$APK" entrega/NEXUS150-ICON-ABERTURA.apk
 
-      - name: Disponibilizar APK
+      - name: Publicar APK
         uses: actions/upload-artifact@v4
         with:
           name: NEXUS150-ICON-ABERTURA
