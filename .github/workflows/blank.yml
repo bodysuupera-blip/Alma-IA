@@ -1,5 +1,5 @@
 
-name: NEXUS 150 - APK Atualizado
+name: NEXUS 150 - FORCAR ATUALIZACAO
 
 on:
   workflow_dispatch:
@@ -26,58 +26,65 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Preparar fonte do jogo
+      - name: Extrair fonte atualizada obrigatoriamente
         shell: bash
         run: |
           set -e
-          mkdir -p source
 
-          if [ -f package.json ] && [ -d www ]; then
-            cp package.json source/
-            cp capacitor.config.json source/
-            cp -a www source/
-          else
-            ZIP=$(find . -type f -name '*.zip' \
-              ! -iname '*apk*' \
-              ! -path './source/*' | head -n 1)
+          ZIP=$(find . -type f \
+            -name 'NEXUS150_ATUALIZADO_ESCUDO_INVISIBILIDADE.zip' \
+            ! -path './source/*' | head -n 1)
 
-            if [ -z "$ZIP" ]; then
-              echo "ERRO: ZIP da fonte não encontrado."
-              exit 1
-            fi
-
-            echo "ZIP encontrado: $ZIP"
-            mkdir -p extracted
-            unzip -q "$ZIP" -d extracted
-
-            PKG=$(find extracted -type f -name package.json \
-              ! -path '*/node_modules/*' | head -n 1)
-
-            if [ -z "$PKG" ]; then
-              echo "ERRO: package.json não encontrado."
-              exit 1
-            fi
-
-            ROOT=$(dirname "$PKG")
-
-            test -f "$ROOT/capacitor.config.json"
-            test -d "$ROOT/www"
-
-            cp "$ROOT/package.json" source/
-            cp "$ROOT/capacitor.config.json" source/
-            cp -a "$ROOT/www" source/
+          if [ -z "$ZIP" ]; then
+            echo "ERRO: Adicione o ZIP atualizado ao repositorio."
+            exit 1
           fi
 
-          test -f source/package.json
-          test -f source/capacitor.config.json
-          test -f source/www/index.html
-          test -f source/www/game.js
-          test -f source/www/style.css
-          test -f source/www/welcome.png
+          mkdir -p extracted source
+          unzip -q "$ZIP" -d extracted
 
-          node --check source/www/game.js
+          PKG=$(find extracted -type f -name package.json \
+            ! -path '*/node_modules/*' | head -n 1)
 
-          echo "Fonte preparada com sucesso!"
+          test -n "$PKG"
+
+          ROOT=$(dirname "$PKG")
+
+          cp "$ROOT/package.json" source/
+          cp "$ROOT/capacitor.config.json" source/
+          cp -a "$ROOT/www" source/
+
+          echo "Fonte atualizada extraida."
+
+      - name: Validar nova abertura
+        working-directory: source
+        run: |
+          set -e
+
+          test -f www/index.html
+          test -f www/game.js
+          test -f www/style.css
+          test -f www/welcome.png
+
+          HASH=$(sha256sum www/welcome.png | cut -d ' ' -f1)
+
+          echo "Imagem: $HASH"
+
+          test "$HASH" = "9df6099b2c8593c115c2ddb8e142a6a8d537d2d72301ec28b8e8eadbb6e45296"
+
+      - name: Validar escudo e invisibilidade
+        working-directory: source
+        run: |
+          set -e
+
+          grep -q "shieldHits" www/game.js
+          grep -q "invisTime" www/game.js
+          grep -q "activePower==='shield'" www/game.js
+          grep -q "activePower==='invis'" www/game.js
+
+          node --check www/game.js
+
+          echo "Novas funcionalidades encontradas."
 
       - name: Instalar dependencias
         working-directory: source
@@ -87,11 +94,11 @@ jobs:
         working-directory: source
         run: npx cap add android
 
-      - name: Sincronizar Capacitor
+      - name: Sincronizar
         working-directory: source
         run: npx cap sync android
 
-      - name: Configurar tela horizontal
+      - name: Configurar horizontal
         working-directory: source
         run: |
           python3 - <<'PY'
@@ -114,7 +121,7 @@ jobs:
           tree.write(p, encoding="utf-8", xml_declaration=True)
           PY
 
-      - name: Compilar APK
+      - name: Compilar APK atualizado
         working-directory: source/android
         run: |
           chmod +x gradlew
@@ -123,7 +130,7 @@ jobs:
       - name: Publicar APK
         uses: actions/upload-artifact@v4
         with:
-          name: NEXUS150-APK-ATUALIZADO
+          name: NEXUS150-ATUALIZADO
           path: source/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
