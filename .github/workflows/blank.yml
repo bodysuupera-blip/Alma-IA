@@ -1,5 +1,5 @@
 
-name: NEXUS 150 - TELA TOTAL E CONTINUAR
+name: NEXUS 150 - REMOVER SPLASH E CONTINUAR VIDAS
 
 on:
   workflow_dispatch:
@@ -23,7 +23,7 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Instalar Python e Pillow
+      - name: Preparar Python
         run: |
           python -m pip install --upgrade pip
           pip install pillow
@@ -32,10 +32,10 @@ jobs:
         run: |
           set -e
 
-          ZIP=$(find . -type f -name "NEXUS150_FULLSCREEN_CONTINUE.zip" | head -n 1)
+          ZIP=$(find . -type f -name "NEXUS150_SEM_SPLASH_CONTINUAR_VIDAS.zip" | head -n 1)
 
           if [ -z "$ZIP" ]; then
-            echo "ZIP da fonte atualizada nao encontrado!"
+            echo "ZIP atualizado nao encontrado!"
             find . -maxdepth 4 -type f
             exit 1
           fi
@@ -52,16 +52,18 @@ jobs:
           fi
 
           echo "ROOT=$ROOT" >> "$GITHUB_ENV"
-          echo "Fonte localizada: $ROOT"
+          echo "Fonte encontrada: $ROOT"
 
       - name: Instalar dependencias
         run: |
           set -e
           cd "$ROOT"
+
           npm install
+
           npm install --save-dev @capacitor/cli@6.2.0
 
-      - name: Preparar Android
+      - name: Sincronizar Android
         run: |
           set -e
           cd "$ROOT"
@@ -72,7 +74,34 @@ jobs:
 
           npx cap sync android
 
-      - name: Configurar tela total e orientacao
+      - name: Remover splash nativa e ajustar carregamento
+        run: |
+          set -e
+          cd "$ROOT"
+
+          python <<'PY'
+          from pathlib import Path
+
+          base = Path("android/app/src/main/res")
+
+          for folder in base.glob("values*"):
+              if not folder.is_dir():
+                  continue
+
+              for xml in folder.glob("styles.xml"):
+                  content = xml.read_text()
+
+                  content = content.replace(
+                  '<item name="android:windowBackground">@drawable/splash</item>',
+                  '<item name="android:windowBackground">@android:color/black</item>'
+                  )
+
+                  xml.write_text(content)
+
+          print("Splash nativa ajustada.")
+          PY
+
+      - name: Configurar orientacao horizontal
         run: |
           set -e
           cd "$ROOT"
@@ -81,8 +110,8 @@ jobs:
           from pathlib import Path
           import re
 
-          manifest = Path("android/app/src/main/AndroidManifest.xml")
-          s = manifest.read_text()
+          p = Path("android/app/src/main/AndroidManifest.xml")
+          s = p.read_text()
 
           s = re.sub(
               r'android:screenOrientation="[^"]*"',
@@ -97,15 +126,9 @@ jobs:
                   1
               )
 
-          manifest.write_text(s)
-          print("Orientacao horizontal configurada.")
+          p.write_text(s)
+          print("Orientacao horizontal mantida.")
           PY
-
-      - name: Sincronizar tela total
-        run: |
-          set -e
-          cd "$ROOT"
-          npx cap sync android
 
       - name: Compilar APK
         run: |
@@ -113,29 +136,28 @@ jobs:
           cd "$ROOT/android"
 
           chmod +x gradlew
+
           ./gradlew clean assembleDebug
 
       - name: Preparar APK
         run: |
           set -e
-
           mkdir -p entrega
 
           APK="$ROOT/android/app/build/outputs/apk/debug/app-debug.apk"
 
           if [ ! -f "$APK" ]; then
-            echo "APK nao foi gerado!"
+            echo "APK nao encontrado!"
             find "$ROOT/android/app/build/outputs" -type f
             exit 1
           fi
 
-          cp "$APK" entrega/NEXUS150-TELA-TOTAL.apk
-          ls -lh entrega/
+          cp "$APK" entrega/NEXUS150-SEM-SPLASH.apk
 
       - name: Disponibilizar APK
         uses: actions/upload-artifact@v4
         with:
-          name: NEXUS150-TELA-TOTAL
-          path: entrega/NEXUS150-TELA-TOTAL.apk
+          name: NEXUS150-SEM-SPLASH
+          path: entrega/NEXUS150-SEM-SPLASH.apk
           retention-days: 7
           
