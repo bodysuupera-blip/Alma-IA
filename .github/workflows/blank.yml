@@ -1,5 +1,5 @@
 
-name: NEXT 150 - APK FULLSCREEN
+name: NEXUS 150 - NOVA ABERTURA APK
 
 on:
   workflow_dispatch:
@@ -25,26 +25,26 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - name: Configurar Node.js 20
+      - name: Configurar Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 20
 
-      - name: Encontrar ZIP e extrair jogo
+      - name: Localizar ZIP NEXUS 150
         shell: bash
         run: |
           set -e
 
-          ZIP=$(find . -type f -name "*.zip" \
+          ZIP=$(find . -type f \
+            -name "NEXUS150_NEXUS_ABERTURA.zip" \
             ! -path "./node_modules/*" | head -n 1)
 
           if [ -z "$ZIP" ]; then
-            echo "ERRO: ZIP do jogo não encontrado."
+            echo "ZIP NEXUS 150 não encontrado."
             exit 1
           fi
 
           mkdir -p extracted www
-
           unzip -oq "$ZIP" -d extracted
 
           INDEX=$(find extracted -type f -name "index.html" | head -n 1)
@@ -58,14 +58,14 @@ jobs:
           SOURCE=$(dirname "$INDEX")
           cp -a "$SOURCE"/. www/
 
-          echo "Jogo extraído:"
+          echo "Fonte localizada:"
           find www -maxdepth 3 -type f
 
       - name: Criar package.json
         run: |
           cat > package.json <<'EOF'
           {
-            "name": "next150",
+            "name": "nexus150",
             "version": "1.0.0",
             "private": true,
             "dependencies": {
@@ -78,12 +78,12 @@ jobs:
           }
           EOF
 
-      - name: Criar Capacitor
+      - name: Criar configuração Capacitor
         run: |
           cat > capacitor.config.json <<'EOF'
           {
-            "appId": "com.next150.game",
-            "appName": "NEXT 150",
+            "appId": "com.nexus150.game",
+            "appName": "NEXUS 150",
             "webDir": "www",
             "bundledWebRuntime": false
           }
@@ -92,17 +92,15 @@ jobs:
       - name: Instalar dependências
         run: npm install
 
-      - name: Criar plataforma Android
+      - name: Criar Android
         run: npx cap add android
 
-      - name: Sincronizar
+      - name: Sincronizar Android
         run: npx cap sync android
 
       - name: Configurar horizontal
         shell: bash
         run: |
-          MANIFEST="android/app/src/main/AndroidManifest.xml"
-
           python3 - <<'PY'
           from pathlib import Path
           import re
@@ -127,31 +125,16 @@ jobs:
           p.write_text(s)
           PY
 
-      - name: Tela imersiva se MainActivity existir
-        shell: bash
-        run: |
-          JAVA=$(find android/app/src/main -name "MainActivity.java" | head -n 1)
-          KOTLIN=$(find android/app/src/main -name "MainActivity.kt" | head -n 1)
-
-          if [ -n "$JAVA" ]; then
-            echo "MainActivity.java localizada: $JAVA"
-          elif [ -n "$KOTLIN" ]; then
-            echo "MainActivity.kt localizada: $KOTLIN"
-          else
-            echo "MainActivity não localizada."
-            echo "Continuando sem interromper o build."
-          fi
-
       - name: Compilar APK
         working-directory: android
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug
 
-      - name: Salvar APK
+      - name: Publicar APK
         uses: actions/upload-artifact@v4
         with:
-          name: NEXT150-APK
+          name: NEXUS150-APK
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
