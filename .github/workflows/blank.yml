@@ -1,5 +1,5 @@
 
-name: NEXUS 150 - APK com nova abertura
+name: NEXUS 150 - APK Nova Abertura
 
 on:
   workflow_dispatch:
@@ -15,36 +15,82 @@ jobs:
       - name: Baixar repositorio
         uses: actions/checkout@v4
 
-      - name: Configurar Java 17
+      - name: Configurar Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Configurar Node.js 20
+      - name: Configurar Node
         uses: actions/setup-node@v4
         with:
           node-version: '20'
 
-      - name: Conferir arquivos do jogo
+      - name: Localizar e preparar fonte
+        shell: bash
         run: |
+          set -e
+
+          mkdir -p build-source
+
+          if [ -f package.json ] && [ -f www/index.html ]; then
+            cp -a . build-source/
+            echo "Fonte encontrada na raiz."
+          else
+            ZIP=$(find . -type f -name "*.zip" \
+              ! -path "./build-source/*" \
+              ! -path "./node_modules/*" | head -n 1)
+
+            if [ -z "$ZIP" ]; then
+              echo "ERRO: Nenhum ZIP da fonte encontrado."
+              exit 1
+            fi
+
+            echo "ZIP encontrado: $ZIP"
+            mkdir -p extracted
+            unzip -q "$ZIP" -d extracted
+
+            SOURCE=$(find extracted -type f -name "package.json" \
+              -not -path "*/node_modules/*" | head -n 1)
+
+            if [ -z "$SOURCE" ]; then
+              echo "ERRO: package.json não encontrado dentro do ZIP."
+              exit 1
+            fi
+
+            ROOT=$(dirname "$SOURCE")
+            cp -a "$ROOT"/. build-source/
+
+            echo "Fonte extraída de: $ROOT"
+          fi
+
+      - name: Validar arquivos
+        run: |
+          set -e
+          cd build-source
           test -f package.json
           test -f capacitor.config.json
           test -f www/index.html
           test -f www/game.js
           test -f www/style.css
           test -f www/welcome.png
+          echo "Todos os arquivos encontrados."
 
       - name: Instalar dependencias
+        working-directory: build-source
         run: npm install
 
       - name: Criar Android
+        working-directory: build-source
         run: npx cap add android
 
-      - name: Sincronizar jogo
+      - name: Sincronizar Capacitor
+        working-directory: build-source
         run: npx cap sync android
 
       - name: Configurar tela horizontal
+        working-directory: build-source
+        shell: bash
         run: |
           python3 - <<'PY'
           from pathlib import Path
@@ -58,18 +104,20 @@ jobs:
           )
 
           p.write_text(s)
+          print("Orientação horizontal configurada.")
           PY
 
       - name: Compilar APK
+        working-directory: build-source/android
         run: |
-          cd android
+          chmod +x gradlew
           ./gradlew assembleDebug
 
-      - name: Disponibilizar APK
+      - name: Salvar APK
         uses: actions/upload-artifact@v4
         with:
-          name: NEXUS150-APK-ABERTURA
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: NEXUS150-APK
+          path: build-source/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
           
