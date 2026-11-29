@@ -1,146 +1,228 @@
 
-name: NEXUS 150 - APK ICON FIX
+name: NEXUS 150 - CORREÇÃO DO ÍCONE APK
 
 on:
   workflow_dispatch:
 
-permissions:
-  contents: read
-
 jobs:
-  build:
+  construir:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout
+      - name: Baixar repositorio
         uses: actions/checkout@v4
 
-      - name: Java 17
+      - name: Configurar Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: 17
 
-      - name: Node 20
+      - name: Configurar Node
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: 20
 
-      - name: Extrair fonte
+      - name: Preparar Python
+        run: |
+          python -m pip install --upgrade pip
+          pip install pillow
+
+      - name: Encontrar e extrair fonte NEXUS 150
         run: |
           set -e
-          ZIP=$(find . -type f -name 'NEXUS150_ICON_10000COINS.zip' | head -n 1)
-          test -n "$ZIP"
-          mkdir extracted source
-          unzip -q "$ZIP" -d extracted
 
-          PKG=$(find extracted -name package.json \
-            -not -path '*/node_modules/*' | head -n 1)
-          test -n "$PKG"
+          ZIP=$(find . -type f -name "NEXUS150_ICON_10000COINS.zip" | head -n 1)
 
-          ROOT=$(dirname "$PKG")
-          cp "$ROOT/package.json" source/
-          cp "$ROOT/capacitor.config.json" source/
-          cp -a "$ROOT/www" source/
+          if [ -z "$ZIP" ]; then
+            echo "ZIP da fonte NEXUS 150 nao encontrado"
+            find . -maxdepth 4 -type f
+            exit 1
+          fi
 
-      - name: Instalar ferramentas de imagem
-        run: python3 -m pip install Pillow
+          echo "Fonte encontrada: $ZIP"
+
+          mkdir -p fonte
+          unzip -o "$ZIP" -d fonte
+
+          ROOT=$(find fonte -name package.json -printf '%h\n' | head -n 1)
+
+          if [ -z "$ROOT" ]; then
+            echo "package.json nao encontrado dentro do ZIP"
+            find fonte -maxdepth 5 -type f
+            exit 1
+          fi
+
+          echo "Projeto encontrado em: $ROOT"
+
+          mkdir -p projeto
+
+          cp -r "$ROOT"/* projeto/
+
+          if [ -d "$ROOT"/.[!.]* ]; then
+            cp -r "$ROOT"/.[!.]* projeto/ 2>/dev/null || true
+          fi
+
+      - name: Instalar dependencias
+        working-directory: projeto
+        run: |
+          npm install
+
+      - name: Preparar plataforma Android existente
+        working-directory: projeto
+        run: |
+          set -e
+
+          if [ ! -d android ]; then
+            echo "A pasta Android nao existe. Criando plataforma..."
+            npx cap add android
+          else
+            echo "Android existente encontrado. Preservando projeto."
+          fi
+
+          npx cap sync android
 
       - name: Gerar icones Android
-        working-directory: source
+        working-directory: projeto
         run: |
           set -e
 
-          python3 - <<'PY'
+          python <<'PY'
           from PIL import Image
           from pathlib import Path
 
+          root = Path(".")
           candidates = [
-              Path("www/app-icon.png"),
-              Path("www/icon.png"),
-              Path("www/icon-round.png"),
-              Path("www/assets/icon.png")
+              root / "www" / "app-icon.png",
+              root / "www" / "icon.png",
+              root / "www" / "icon-round.png",
+              root / "www" / "assets" / "icon.png",
+              root / "www" / "assets" / "app-icon.png",
+              root / "app-icon.png",
+              root / "icon.png",
           ]
 
-          icon_path = next((p for p in candidates if p.exists()), None)
+          icon = next((p for p in candidates if p.exists()), None)
 
-          if icon_path is None:
-              for p in Path("www").rglob("*.png"):
-                  if "icon" in p.name.lower():
-                      icon_path = p
+          if icon is None:
+              for p in root.rglob("*.png"):
+                  if "icon" in p.name.lower() and "android" not in str(p).lower():
+                      icon = p
                       break
 
-          if icon_path is None:
-              raise SystemExit("Imagem do novo icone nao encontrada.")
+          if icon is None:
+              print("ERRO: imagem do icone nao encontrada.")
+              for p in root.rglob("*"):
+                  if p.is_file():
+                      print(p)
+              raise SystemExit(1)
 
-          icon = Image.open(icon_path).convert("RGBA")
-          res = Path("android/app/src/main/res")
+          print(f"Icone encontrado: {icon}")
+
+          img = Image.open(icon).convert("RGBA")
+          res = root / "android" / "app" / "src" / "main" / "res"
 
           sizes = {
-              "mdpi": 48,
-              "hdpi": 72,
-              "xhdpi": 96,
-              "xxhdpi": 144,
-              "xxxhdpi": 192
+              "mipmap-mdpi": 48,
+              "mipmap-hdpi": 72,
+              "mipmap-xhdpi": 96,
+              "mipmap-xxhdpi": 144,
+              "mipmap-xxxhdpi": 192,
           }
 
-          for density, size in sizes.items():
-              folder = res / f"mipmap-{density}"
-              folder.mkdir(parents=True, exist_ok=True)
+          for folder, size in sizes.items():
+              dest = res / folder
+              dest.mkdir(parents=True, exist_ok=True)
 
-              img = icon.resize((size, size), Image.Resampling.LANCZOS)
-              img.save(folder / "ic_launcher.png")
-              img.save(folder / "ic_launcher_round.png")
+              resized = img.resize((size, size), Image.Resampling.LANCZOS)
+              resized.save(dest / "ic_launcher.png")
+              resized.save(dest / "ic_launcher_round.png")
 
-          print("Icone utilizado:", icon_path)
+          print("Icones gerados com sucesso.")
           PY
 
-      - name: Preparar Android
-        working-directory: source
+      - name: Corrigir Manifest Android
+        working-directory: projeto
         run: |
-          npm install
-          npx cap add android
-          npx cap sync android
+          set -e
 
-      - name: Configurar icone no Manifest
-        working-directory: source
-        run: |
-          python3 - <<'PY'
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+
+          python <<'PY'
           from pathlib import Path
-          import xml.etree.ElementTree as ET
+          import re
 
           p = Path("android/app/src/main/AndroidManifest.xml")
-          tree = ET.parse(p)
-          root = tree.getroot()
+          s = p.read_text()
 
-          ns = "{http://schemas.android.com/apk/res/android}"
-          app = root.find("application")
+          s = re.sub(
+              r'android:icon="[^"]*"',
+              'android:icon="@mipmap/ic_launcher"',
+              s
+          )
 
-          app.set(ns + "icon", "@mipmap/ic_launcher")
-          app.set(ns + "roundIcon", "@mipmap/ic_launcher_round")
+          s = re.sub(
+              r'android:roundIcon="[^"]*"',
+              'android:roundIcon="@mipmap/ic_launcher_round"',
+              s
+          )
 
-          for activity in root.iter("activity"):
-              if "MainActivity" in activity.get(ns + "name", ""):
-                  activity.set(ns + "screenOrientation", "landscape")
+          if 'android:roundIcon=' not in s:
+              s = s.replace(
+                  'android:icon="@mipmap/ic_launcher"',
+                  'android:icon="@mipmap/ic_launcher" '
+                  'android:roundIcon="@mipmap/ic_launcher_round"',
+                  1
+              )
 
-          ET.register_namespace("android",
-              "http://schemas.android.com/apk/res/android")
+          s = re.sub(
+              r'android:screenOrientation="[^"]*"',
+              'android:screenOrientation="landscape"',
+              s
+          )
 
-          tree.write(p, encoding="utf-8", xml_declaration=True)
-          print("Manifest configurado.")
+          if 'android:screenOrientation=' not in s:
+              s = s.replace(
+                  '<activity',
+                  '<activity android:screenOrientation="landscape"',
+                  1
+              )
+
+          p.write_text(s)
+          print("Manifest atualizado.")
           PY
 
       - name: Compilar APK
-        working-directory: source/android
+        working-directory: projeto
         run: |
-          chmod +x gradlew
+          set -e
+
+          chmod +x android/gradlew
+
+          cd android
+
           ./gradlew clean assembleDebug
 
-      - name: Salvar APK
+      - name: Localizar APK
+        run: |
+          set -e
+
+          mkdir -p saida
+
+          APK=$(find projeto/android/app/build/outputs/apk/debug \
+            -name "*.apk" -type f | head -n 1)
+
+          if [ -z "$APK" ]; then
+            echo "APK nao encontrado"
+            exit 1
+          fi
+
+          cp "$APK" saida/NEXUS150-ICON-FINAL.apk
+
+      - name: Disponibilizar APK
         uses: actions/upload-artifact@v4
         with:
           name: NEXUS150-ICON-FINAL
-          path: source/android/app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-          retention-days: 14
+          path: saida/NEXUS150-ICON-FINAL.apk
+          retention-days: 7
           
