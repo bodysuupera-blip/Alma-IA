@@ -1,5 +1,5 @@
 
-name: NEXUS 150 - VERTICAL ICON E CONTINUAR
+name: NEXUS 150 - VERTICAL E ICON FINAL
 
 on:
   workflow_dispatch:
@@ -40,8 +40,8 @@ jobs:
             NEXUS150_ATUALIZADO_ESCUDO_INVISIBILIDADE.zip
           do
             if [ -f "$ZIP" ]; then
-              mkdir -p teste
-              rm -rf teste/*
+              rm -rf teste
+              mkdir teste
               unzip -oq "$ZIP" -d teste || continue
 
               if find teste -name package.json -type f | grep -q .; then
@@ -52,7 +52,8 @@ jobs:
           done
 
           if [ -z "$FOUND" ]; then
-            echo "Fonte do jogo nao encontrada."
+            echo "Nenhuma fonte de jogo encontrada."
+            ls -lh *.zip || true
             exit 1
           fi
 
@@ -62,13 +63,9 @@ jobs:
 
           ROOT=$(find projeto -name package.json -printf '%h\n' | head -n 1)
 
-          if [ -z "$ROOT" ]; then
-            echo "package.json ausente."
-            exit 1
-          fi
-
           echo "ROOT=$ROOT" >> "$GITHUB_ENV"
           echo "Fonte: $FOUND"
+          echo "Pasta: $ROOT"
 
       - name: Instalar dependencias
         run: |
@@ -88,62 +85,7 @@ jobs:
 
           npx cap sync android
 
-      - name: Ajustar jogo para vertical sem rolagem
-        run: |
-          set -e
-          cd "$ROOT"
-
-          python <<'PY'
-          from pathlib import Path
-
-          css = """
-          /* NEXUS 150 - RETRATO FIXO */
-          html, body {
-            width: 100% !important;
-            height: 100% !important;
-            margin: 0 !important;
-            padding: 0 !important;
-            overflow: hidden !important;
-            overscroll-behavior: none !important;
-            touch-action: none !important;
-          }
-
-          body {
-            position: fixed !important;
-            inset: 0 !important;
-          }
-
-          canvas, #game, #game-container, .game-container,
-          #gameCanvas, .game, main {
-            max-width: 100vw !important;
-            max-height: 100dvh !important;
-            overflow: hidden !important;
-          }
-
-          img {
-            max-width: 100%;
-          }
-          """
-
-          candidates = [
-              Path("www/style.css"),
-              Path("www/css/style.css"),
-              Path("style.css")
-          ]
-
-          target = next((p for p in candidates if p.exists()), None)
-
-          if target:
-              target.write_text(target.read_text() + "\n" + css)
-              print("CSS vertical aplicado:", target)
-          else:
-              print("CSS principal nao localizado; procurando...")
-              for p in Path(".").rglob("*.css"):
-                  if "node_modules" not in str(p):
-                      print(p)
-          PY
-
-      - name: Configurar orientacao vertical
+      - name: Configurar vertical
         run: |
           set -e
           cd "$ROOT"
@@ -169,35 +111,55 @@ jobs:
               )
 
           p.write_text(s)
-          print("Orientacao portrait configurada.")
+          print("Vertical configurado.")
           PY
 
-      - name: Gerar icone NEXUS 150
+      - name: Localizar imagem do icone
         run: |
           set -e
 
-          if [ ! -f nexus150-icon.png ]; then
-            echo "Coloque nexus150-icon.png na raiz do repositorio."
+          ICON=""
+
+          for FILE in \
+            nexus150-icon.png \
+            icon.png \
+            app-icon.png \
+            NEXUS150.png
+          do
+            if [ -f "$FILE" ]; then
+              ICON="$FILE"
+              break
+            fi
+          done
+
+          if [ -z "$ICON" ]; then
+            ICON=$(find . -type f \( -iname "*.png" -o -iname "*.jpg" -o -iname "*.jpeg" \) \
+              ! -path "./projeto/*" \
+              ! -path "./.git/*" | head -n 1)
+          fi
+
+          if [ -z "$ICON" ]; then
+            echo "Imagem nao encontrada no repositorio."
             exit 1
           fi
 
+          mkdir -p "$ROOT/android/app/src/main/res/mipmap-xxxhdpi"
+          cp "$ICON" "$ROOT/android/app/src/main/res/mipmap-xxxhdpi/original-icon.png"
+
+          echo "Imagem selecionada: $ICON"
+
+      - name: Gerar icones Android
+        run: |
+          set -e
+
           cd "$ROOT"
 
-          python - <<'PY'
+          python <<'PY'
           from PIL import Image
           from pathlib import Path
 
-          src = Path("../nexus150-icon.png")
-
-          if not src.exists():
-              src = Path("../../nexus150-icon.png")
-
-          if not src.exists():
-              raise SystemExit("Icone nexus150-icon.png nao localizado.")
-
+          src = Path("android/app/src/main/res/mipmap-xxxhdpi/original-icon.png")
           img = Image.open(src).convert("RGBA")
-
-          res = Path("android/app/src/main/res")
 
           sizes = {
               "mipmap-mdpi": 48,
@@ -207,17 +169,15 @@ jobs:
               "mipmap-xxxhdpi": 192
           }
 
+          res = Path("android/app/src/main/res")
+
           for folder, size in sizes.items():
-              d = res / folder
-              d.mkdir(parents=True, exist_ok=True)
+              dest = res / folder
+              dest.mkdir(parents=True, exist_ok=True)
 
-              icon = img.resize(
-                  (size, size),
-                  Image.Resampling.LANCZOS
-              )
-
-              icon.save(d / "ic_launcher.png")
-              icon.save(d / "ic_launcher_round.png")
+              icon = img.resize((size, size), Image.Resampling.LANCZOS)
+              icon.save(dest / "ic_launcher.png")
+              icon.save(dest / "ic_launcher_round.png")
 
           print("Icones gerados.")
           PY
@@ -247,9 +207,10 @@ jobs:
           )
 
           p.write_text(s)
+          print("Manifest do icone corrigido.")
           PY
 
-      - name: Sincronizar Android
+      - name: Sincronizar
         run: |
           set -e
           cd "$ROOT"
@@ -262,7 +223,7 @@ jobs:
           chmod +x gradlew
           ./gradlew clean assembleDebug
 
-      - name: Preparar APK
+      - name: Conferir APK
         run: |
           set -e
           mkdir -p entrega
@@ -274,12 +235,13 @@ jobs:
             exit 1
           fi
 
-          cp "$APK" entrega/NEXUS150-VERTICAL.apk
+          cp "$APK" entrega/NEXUS150.apk
+          ls -lh entrega/
 
-      - name: Publicar APK
+      - name: Disponibilizar APK
         uses: actions/upload-artifact@v4
         with:
-          name: NEXUS150-VERTICAL
-          path: entrega/NEXUS150-VERTICAL.apk
+          name: NEXUS150-APK-FINAL
+          path: entrega/NEXUS150.apk
           retention-days: 7
           
