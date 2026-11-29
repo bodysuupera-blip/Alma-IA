@@ -1,5 +1,5 @@
 
-name: NEXUS 150 - ICON E ABERTURA AJUSTADA
+name: NEXUS 150 - LOCALIZAR FONTE E GERAR APK
 
 on:
   workflow_dispatch:
@@ -12,66 +12,72 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Configurar Java 17
+      - name: Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Configurar Node 20
+      - name: Node 20
         uses: actions/setup-node@v4
         with:
           node-version: '20'
 
-      - name: Instalar Pillow
-        run: pip install pillow
-
-      - name: Localizar e extrair fonte
+      - name: Localizar fonte verdadeira
         run: |
           set -e
 
-          ZIP=""
+          mkdir -p projeto
+          FOUND=""
 
-          for FILE in \
-            NEXUS150_ICON_ABERTURA_AJUSTADA.zip \
-            NEXUS150-SEM-SPLASH.zip \
-            NEXUS150_SEM_SPLASH_CONTINUAR_VIDAS.zip \
+          for ZIP in \
             NEXUS150_FONTE_RECUPERADA_CORRIGIDA.zip \
+            NEXUS150_ICON_10000COINS.zip \
             NEXUS150_NEXUS_ABERTURA.zip \
-            NEXUS150_ICON_10000COINS.zip
+            NEXUS150_ABERTURA_IMAGEM_CLICAVEL.zip \
+            NEXUS150_ATUALIZADO_ESCUDO_INVISIBILIDADE.zip
           do
-            if [ -f "$FILE" ]; then
-              ZIP="$FILE"
+            if [ ! -f "$ZIP" ]; then
+              continue
+            fi
+
+            echo "Verificando $ZIP"
+
+            rm -rf teste
+            mkdir teste
+
+            unzip -oq "$ZIP" -d teste || continue
+
+            if find teste -type f -name package.json | grep -q .; then
+              FOUND="$ZIP"
+              echo "FONTE VALIDA: $ZIP"
               break
             fi
+
+            echo "Ignorado: ZIP sem codigo fonte."
           done
 
-          if [ -z "$ZIP" ]; then
-            ZIP=$(find . -maxdepth 2 -type f -name "*.zip" | head -n 1)
-          fi
-
-          if [ -z "$ZIP" ]; then
-            echo "Nenhuma fonte ZIP encontrada!"
-            ls -la
+          if [ -z "$FOUND" ]; then
+            echo "ERRO: Nenhuma fonte Capacitor encontrada."
+            echo "ZIPs disponiveis:"
+            ls -lh *.zip || true
             exit 1
           fi
 
-          echo "Fonte selecionada: $ZIP"
-
-          mkdir -p projeto
-          unzip -o "$ZIP" -d projeto
+          rm -rf projeto
+          mkdir projeto
+          unzip -oq "$FOUND" -d projeto
 
           ROOT=$(find projeto -name package.json -printf '%h\n' | head -n 1)
 
           if [ -z "$ROOT" ]; then
-            echo "package.json nao encontrado na fonte!"
-            find projeto -maxdepth 5 -type f
+            echo "package.json nao localizado."
             exit 1
           fi
 
           echo "ROOT=$ROOT" >> "$GITHUB_ENV"
-
-          echo "Fonte extraida em: $ROOT"
+          echo "Fonte selecionada: $FOUND"
+          echo "Diretorio: $ROOT"
 
       - name: Instalar dependencias
         run: |
@@ -81,8 +87,6 @@ jobs:
           npm install
           npm install --save-dev @capacitor/cli@6.2.0
 
-          npx cap --version
-
       - name: Preparar Android
         run: |
           set -e
@@ -90,120 +94,9 @@ jobs:
 
           if [ ! -d android ]; then
             npx cap add android
-          else
-            echo "Android existente encontrado."
           fi
 
           npx cap sync android
-
-      - name: Restaurar icone NEXUS 150
-        run: |
-          set -e
-          cd "$ROOT"
-
-          python <<'PY'
-          from PIL import Image
-          from pathlib import Path
-
-          candidates = [
-              Path("assets/icon/nexus150.png"),
-              Path("icon-reference.png"),
-              Path("assets/icon/icon.png"),
-              Path("www/assets/icon.png"),
-              Path("www/icon.png"),
-              Path("www/app-icon.png"),
-          ]
-
-          src = next((p for p in candidates if p.exists()), None)
-
-          if src is None:
-              for p in Path(".").rglob("*"):
-                  if p.is_file() and "icon" in p.name.lower():
-                      try:
-                          Image.open(p)
-                          src = p
-                          break
-                      except:
-                          pass
-
-          if src is None:
-              raise SystemExit("Imagem do icone nao encontrada.")
-
-          print("Imagem do icone:", src)
-
-          img = Image.open(src).convert("RGBA")
-
-          res = Path("android/app/src/main/res")
-
-          sizes = {
-              "mipmap-mdpi": 48,
-              "mipmap-hdpi": 72,
-              "mipmap-xhdpi": 96,
-              "mipmap-xxhdpi": 144,
-              "mipmap-xxxhdpi": 192,
-          }
-
-          for folder, size in sizes.items():
-              dest = res / folder
-              dest.mkdir(parents=True, exist_ok=True)
-
-              icon = img.resize(
-                  (size, size),
-                  Image.Resampling.LANCZOS
-              )
-
-              icon.save(dest / "ic_launcher.png")
-              icon.save(dest / "ic_launcher_round.png")
-
-          print("Icones gerados com sucesso.")
-          PY
-
-      - name: Corrigir Manifest
-        run: |
-          set -e
-          cd "$ROOT"
-
-          python <<'PY'
-          from pathlib import Path
-          import re
-
-          p = Path("android/app/src/main/AndroidManifest.xml")
-          s = p.read_text()
-
-          s = re.sub(
-              r'android:icon="[^"]*"',
-              'android:icon="@mipmap/ic_launcher"',
-              s
-          )
-
-          s = re.sub(
-              r'android:roundIcon="[^"]*"',
-              'android:roundIcon="@mipmap/ic_launcher_round"',
-              s
-          )
-
-          if 'android:roundIcon=' not in s:
-              s = s.replace(
-                  'android:icon="@mipmap/ic_launcher"',
-                  'android:icon="@mipmap/ic_launcher" '
-                  'android:roundIcon="@mipmap/ic_launcher_round"',
-                  1
-              )
-
-          p.write_text(s)
-          print("Manifest atualizado.")
-          PY
-
-      - name: Verificar arquivos de abertura
-        run: |
-          set -e
-          cd "$ROOT"
-
-          echo "Arquivos encontrados:"
-          find www -maxdepth 3 -type f
-
-          echo "Verificando CSS:"
-          grep -n "object-fit" www/style.css || true
 
       - name: Compilar APK
         run: |
@@ -213,26 +106,27 @@ jobs:
           chmod +x gradlew
           ./gradlew clean assembleDebug
 
-      - name: Preparar APK
+      - name: Verificar APK
         run: |
           set -e
-
-          mkdir -p entrega
 
           APK="$ROOT/android/app/build/outputs/apk/debug/app-debug.apk"
 
           if [ ! -f "$APK" ]; then
-            echo "APK nao encontrado!"
-            find "$ROOT/android/app/build/outputs" -type f
+            echo "APK nao foi gerado."
+            find "$ROOT/android/app/build/outputs" -type f || true
             exit 1
           fi
 
-          cp "$APK" entrega/NEXUS150-ICON-ABERTURA.apk
+          mkdir -p entrega
+          cp "$APK" entrega/NEXUS150.apk
 
-      - name: Publicar APK
+          ls -lh entrega/NEXUS150.apk
+
+      - name: Disponibilizar APK
         uses: actions/upload-artifact@v4
         with:
-          name: NEXUS150-ICON-ABERTURA
-          path: entrega/NEXUS150-ICON-ABERTURA.apk
+          name: NEXUS150-APK
+          path: entrega/NEXUS150.apk
           retention-days: 7
           
