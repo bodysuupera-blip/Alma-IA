@@ -1,12 +1,10 @@
 
-name: NEXUS 150 - APK CORRIGIDO
+name: NEXT 150 - APK HORIZONTAL FULLSCREEN
 
 on:
   workflow_dispatch:
   push:
-    branches:
-      - main
-      - master
+    branches: [main, master]
 
 permissions:
   contents: read
@@ -16,107 +14,81 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Baixar repositório
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Configurar Java 17
-        uses: actions/setup-java@v4
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
 
-      - name: Configurar Node.js 20
-        uses: actions/setup-node@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: 20
-
-      - name: Recuperar fonte original
-        shell: bash
-        run: |
-          set -e
-
-          ZIP=$(find . -maxdepth 3 -type f \
-            -name "NEXUS150_FONTE_RECUPERADA_APK.zip" \
-            | head -n 1)
-
-          if [ -z "$ZIP" ]; then
-            echo "ERRO: Coloque o ZIP da fonte original na raiz do repositório."
-            exit 1
-          fi
-
-          mkdir -p extracted www
-
-          unzip -oq "$ZIP" -d extracted
-
-          INDEX=$(find extracted -type f -name "index.html" | head -n 1)
-
-          if [ -z "$INDEX" ]; then
-            echo "ERRO: index.html não encontrado dentro da fonte."
-            exit 1
-          fi
-
-          SOURCE_DIR=$(dirname "$INDEX")
-
-          echo "Fonte encontrada: $SOURCE_DIR"
-
-          cp -a "$SOURCE_DIR"/. www/
-
-          if [ ! -f www/game.js ]; then
-            echo "Aviso: game.js não encontrado na raiz www."
-            find www -maxdepth 3 -type f
-          fi
-
-      - name: Criar package.json
-        run: |
-          cat > package.json <<'EOF'
-          {
-            "name": "nexus150",
-            "version": "1.0.0",
-            "private": true,
-            "scripts": {
-              "build": "echo NEXUS150 pronto"
-            },
-            "dependencies": {
-              "@capacitor/core": "6.2.0"
-            },
-            "devDependencies": {
-              "@capacitor/cli": "6.2.0",
-              "@capacitor/android": "6.2.0"
-            }
-          }
-          EOF
-
-      - name: Criar configuração Capacitor
-        run: |
-          cat > capacitor.config.json <<'EOF'
-          {
-            "appId": "com.nexus150.game",
-            "appName": "NEXUS 150",
-            "webDir": "www",
-            "bundledWebRuntime": false
-          }
-          EOF
 
       - name: Instalar dependências
         run: npm install
 
-      - name: Adicionar plataforma Android
+      - name: Adicionar Android
         run: npx cap add android
 
-      - name: Sincronizar Android
+      - name: Sincronizar Capacitor
         run: npx cap sync android
 
-      - name: Preparar Gradle
-        run: chmod +x android/gradlew
+      - name: Travar horizontal e ativar tela imersiva
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
 
-      - name: Gerar APK
+          manifest = Path("android/app/src/main/AndroidManifest.xml")
+          s = manifest.read_text()
+
+          s = re.sub(
+              r'android:screenOrientation="[^"]*"',
+              'android:screenOrientation="landscape"',
+              s
+          )
+
+          if 'android:screenOrientation="landscape"' not in s:
+              s = s.replace(
+                  '<activity ',
+                  '<activity android:screenOrientation="landscape" ',
+                  1
+              )
+
+          manifest.write_text(s)
+          PY
+
+          ACTIVITY=$(find android/app/src/main/java -name MainActivity.java | head -n 1)
+
+          if [ -n "$ACTIVITY" ]; then
+            python3 - "$ACTIVITY" <<'PY'
+          import sys
+          from pathlib import Path
+
+          p = Path(sys.argv[1])
+          s = p.read_text()
+
+          marker = 'getWindow().getDecorView().setSystemUiVisibility(5894 | 512 | 1024 | 4096);'
+
+          if marker not in s:
+              s = s.replace(
+                  'super.onCreate(savedInstanceState);',
+                  'super.onCreate(savedInstanceState);\n        ' + marker
+              )
+              p.write_text(s)
+          PY
+          fi
+
+      - name: Compilar APK
         working-directory: android
         run: ./gradlew assembleDebug
 
-      - name: Publicar APK
+      - name: Disponibilizar APK
         uses: actions/upload-artifact@v4
         with:
-          name: NEXUS150-APK
+          name: NEXT150-APK
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
