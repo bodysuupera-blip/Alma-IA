@@ -1,4 +1,5 @@
-name: NEXUS 150 - GERAR APK
+
+name: NEXUS 150 - RECUPERAR FONTE E GERAR APK
 
 on:
   workflow_dispatch:
@@ -18,51 +19,105 @@ jobs:
       - name: Baixar repositório
         uses: actions/checkout@v4
 
-      - name: Configurar Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
-
-      - name: Configurar Java
+      - name: Configurar Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
 
-      - name: Localizar fonte do jogo
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Localizar e extrair fonte recuperada
         shell: bash
         run: |
-          if [ -f package.json ]; then
-            echo "PROJECT_DIR=." >> $GITHUB_ENV
-          elif [ -f nexus150_patch/package.json ]; then
-            echo "PROJECT_DIR=nexus150_patch" >> $GITHUB_ENV
-          else
-            echo "ERRO: package.json não encontrado"
+          set -e
+
+          ZIP=$(find . -type f -name "NEXUS150_FONTE_RECUPERADA_APK.zip" | head -n 1)
+
+          if [ -z "$ZIP" ]; then
+            ZIP=$(find . -type f -name "*.zip" | head -n 1)
+          fi
+
+          if [ -z "$ZIP" ]; then
+            echo "Nenhum ZIP de fonte encontrado."
             exit 1
           fi
 
+          mkdir -p recovered
+          unzip -oq "$ZIP" -d recovered
+
+          PKG=$(find recovered -type f -name package.json | head -n 1)
+
+          if [ -z "$PKG" ]; then
+            echo "Criando package.json para fonte HTML recuperada"
+
+            ROOT=$(dirname "$(find recovered -type f -name index.html | head -n 1)")
+
+            if [ -z "$ROOT" ] || [ "$ROOT" = "recovered" ]; then
+              ROOT="recovered"
+            fi
+
+            mkdir -p "$ROOT"
+
+            cat > "$ROOT/package.json" <<'EOF'
+          {
+            "name": "nexus150",
+            "version": "1.0.0",
+            "private": true,
+            "scripts": {
+              "build": "echo Build web concluido"
+            },
+            "dependencies": {
+              "@capacitor/core": "^6.2.0"
+            },
+            "devDependencies": {
+              "@capacitor/cli": "^6.2.0",
+              "@capacitor/android": "^6.2.0"
+            }
+            }
+          EOF
+
+            PKG="$ROOT/package.json"
+          fi
+
+          PROJECT=$(dirname "$PKG")
+
+          echo "PROJECT=$PROJECT" >> $GITHUB_ENV
+
+          echo "Fonte localizada em: $PROJECT"
+          ls -la "$PROJECT"
+
       - name: Instalar dependências
-        working-directory: ${{ env.PROJECT_DIR }}
+        working-directory: recovered
         run: npm install
 
-      - name: Criar plataforma Android
-        working-directory: ${{ env.PROJECT_DIR }}
+      - name: Preparar Capacitor
+        working-directory: recovered
+        run: |
+          npx cap init Nexus150 com.nexus150.game --web-dir .
+
+      - name: Adicionar Android
+        working-directory: recovered
         run: npx cap add android
 
-      - name: Sincronizar jogo
-        working-directory: ${{ env.PROJECT_DIR }}
+      - name: Sincronizar Android
+        working-directory: recovered
         run: npx cap sync android
 
       - name: Compilar APK
-        working-directory: ${{ env.PROJECT_DIR }}/android
+        working-directory: recovered/android
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug
 
-      - name: Disponibilizar APK
+      - name: Salvar APK
         uses: actions/upload-artifact@v4
         with:
           name: NEXUS150-APK
-          path: ${{ env.PROJECT_DIR }}/android/app/build/outputs/apk/debug/app-debug.apk
+          path: recovered/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
+          
