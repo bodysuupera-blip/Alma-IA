@@ -1,5 +1,5 @@
 
-name: NEXUS 150 - FORCAR ATUALIZACAO
+name: NEXUS 150 - Icone e 10000 Moedas
 
 on:
   workflow_dispatch:
@@ -26,17 +26,17 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Extrair fonte atualizada obrigatoriamente
+      - name: Localizar ZIP atualizado
         shell: bash
         run: |
           set -e
 
           ZIP=$(find . -type f \
-            -name 'NEXUS150_ATUALIZADO_ESCUDO_INVISIBILIDADE.zip' \
-            ! -path './source/*' | head -n 1)
+            -name 'NEXUS150_ICON_10000COINS.zip' \
+            ! -path './extracted/*' | head -n 1)
 
           if [ -z "$ZIP" ]; then
-            echo "ERRO: Adicione o ZIP atualizado ao repositorio."
+            echo "ERRO: NEXUS150_ICON_10000COINS.zip não encontrado."
             exit 1
           fi
 
@@ -46,7 +46,10 @@ jobs:
           PKG=$(find extracted -type f -name package.json \
             ! -path '*/node_modules/*' | head -n 1)
 
-          test -n "$PKG"
+          if [ -z "$PKG" ]; then
+            echo "ERRO: package.json não encontrado."
+            exit 1
+          fi
 
           ROOT=$(dirname "$PKG")
 
@@ -54,37 +57,25 @@ jobs:
           cp "$ROOT/capacitor.config.json" source/
           cp -a "$ROOT/www" source/
 
-          echo "Fonte atualizada extraida."
+          echo "Fonte atualizada encontrada."
 
-      - name: Validar nova abertura
+      - name: Validar arquivos
         working-directory: source
         run: |
           set -e
-
+          test -f package.json
+          test -f capacitor.config.json
           test -f www/index.html
           test -f www/game.js
           test -f www/style.css
-          test -f www/welcome.png
-
-          HASH=$(sha256sum www/welcome.png | cut -d ' ' -f1)
-
-          echo "Imagem: $HASH"
-
-          test "$HASH" = "9df6099b2c8593c115c2ddb8e142a6a8d537d2d72301ec28b8e8eadbb6e45296"
-
-      - name: Validar escudo e invisibilidade
-        working-directory: source
-        run: |
-          set -e
-
-          grep -q "shieldHits" www/game.js
-          grep -q "invisTime" www/game.js
-          grep -q "activePower==='shield'" www/game.js
-          grep -q "activePower==='invis'" www/game.js
 
           node --check www/game.js
 
-          echo "Novas funcionalidades encontradas."
+      - name: Verificar moedas iniciais
+        working-directory: source
+        run: |
+          grep -R -n "10000" www
+          echo "Valor de moedas encontrado."
 
       - name: Instalar dependencias
         working-directory: source
@@ -94,11 +85,11 @@ jobs:
         working-directory: source
         run: npx cap add android
 
-      - name: Sincronizar
+      - name: Sincronizar Capacitor
         working-directory: source
         run: npx cap sync android
 
-      - name: Configurar horizontal
+      - name: Configurar paisagem
         working-directory: source
         run: |
           python3 - <<'PY'
@@ -108,7 +99,6 @@ jobs:
           p = Path("android/app/src/main/AndroidManifest.xml")
           tree = ET.parse(p)
           root = tree.getroot()
-
           ns = "{http://schemas.android.com/apk/res/android}"
 
           for activity in root.iter("activity"):
@@ -117,11 +107,10 @@ jobs:
 
           ET.register_namespace("android",
               "http://schemas.android.com/apk/res/android")
-
           tree.write(p, encoding="utf-8", xml_declaration=True)
           PY
 
-      - name: Compilar APK atualizado
+      - name: Compilar APK
         working-directory: source/android
         run: |
           chmod +x gradlew
@@ -130,7 +119,7 @@ jobs:
       - name: Publicar APK
         uses: actions/upload-artifact@v4
         with:
-          name: NEXUS150-ATUALIZADO
+          name: NEXUS150-ICON-10000-MOEDAS
           path: source/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
