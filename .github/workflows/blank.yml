@@ -1,12 +1,8 @@
 
-name: NEXUS 150 - NOVA ABERTURA APK
+name: NEXUS 150 - APK com nova abertura
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - main
-      - master
 
 permissions:
   contents: read
@@ -16,126 +12,64 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Baixar repositório
+      - name: Baixar repositorio
         uses: actions/checkout@v4
 
       - name: Configurar Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 17
+          java-version: '17'
 
-      - name: Configurar Node.js
+      - name: Configurar Node.js 20
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: '20'
 
-      - name: Localizar ZIP NEXUS 150
-        shell: bash
+      - name: Conferir arquivos do jogo
         run: |
-          set -e
+          test -f package.json
+          test -f capacitor.config.json
+          test -f www/index.html
+          test -f www/game.js
+          test -f www/style.css
+          test -f www/welcome.png
 
-          ZIP=$(find . -type f \
-            -name "NEXUS150_NEXUS_ABERTURA.zip" \
-            ! -path "./node_modules/*" | head -n 1)
-
-          if [ -z "$ZIP" ]; then
-            echo "ZIP NEXUS 150 não encontrado."
-            exit 1
-          fi
-
-          mkdir -p extracted www
-          unzip -oq "$ZIP" -d extracted
-
-          INDEX=$(find extracted -type f -name "index.html" | head -n 1)
-
-          if [ -z "$INDEX" ]; then
-            echo "ERRO: index.html não encontrado."
-            find extracted -type f
-            exit 1
-          fi
-
-          SOURCE=$(dirname "$INDEX")
-          cp -a "$SOURCE"/. www/
-
-          echo "Fonte localizada:"
-          find www -maxdepth 3 -type f
-
-      - name: Criar package.json
-        run: |
-          cat > package.json <<'EOF'
-          {
-            "name": "nexus150",
-            "version": "1.0.0",
-            "private": true,
-            "dependencies": {
-              "@capacitor/core": "6.2.0"
-            },
-            "devDependencies": {
-              "@capacitor/cli": "6.2.0",
-              "@capacitor/android": "6.2.0"
-            }
-          }
-          EOF
-
-      - name: Criar configuração Capacitor
-        run: |
-          cat > capacitor.config.json <<'EOF'
-          {
-            "appId": "com.nexus150.game",
-            "appName": "NEXUS 150",
-            "webDir": "www",
-            "bundledWebRuntime": false
-          }
-          EOF
-
-      - name: Instalar dependências
+      - name: Instalar dependencias
         run: npm install
 
       - name: Criar Android
         run: npx cap add android
 
-      - name: Sincronizar Android
+      - name: Sincronizar jogo
         run: npx cap sync android
 
-      - name: Configurar horizontal
-        shell: bash
+      - name: Configurar tela horizontal
         run: |
           python3 - <<'PY'
           from pathlib import Path
-          import re
 
           p = Path("android/app/src/main/AndroidManifest.xml")
           s = p.read_text()
 
-          if 'android:screenOrientation=' in s:
-              s = re.sub(
-                  r'android:screenOrientation="[^"]*"',
-                  'android:screenOrientation="landscape"',
-                  s
-              )
-          else:
-              s = re.sub(
-                  r'<activity\b',
-                  '<activity android:screenOrientation="landscape"',
-                  s,
-                  count=1
-              )
+          s = s.replace(
+              'android:name=".MainActivity"',
+              'android:name=".MainActivity" android:screenOrientation="landscape"'
+          )
 
           p.write_text(s)
           PY
 
       - name: Compilar APK
-        working-directory: android
         run: |
-          chmod +x gradlew
+          cd android
           ./gradlew assembleDebug
 
-      - name: Publicar APK
+      - name: Disponibilizar APK
         uses: actions/upload-artifact@v4
         with:
-          name: NEXUS150-APK
+          name: NEXUS150-APK-ABERTURA
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 14
           
