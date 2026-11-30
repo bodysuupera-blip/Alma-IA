@@ -1,5 +1,5 @@
 
-name: NEXUS 150 - MOEDAS VIDA DERROTA ICON
+name: NEXUS 150 - SUPER GAMES LOADING
 
 on:
   workflow_dispatch:
@@ -18,30 +18,29 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Node.js 20
+      - name: Node 20
         uses: actions/setup-node@v4
         with:
           node-version: '20'
 
       - name: Instalar ferramentas
         run: |
-          set -e
           python -m pip install --upgrade pip pillow
 
-      - name: Extrair fonte NEXUS 150
+      - name: Extrair fonte SUPER GAMES
         run: |
           set -e
 
-          ZIP="NEXUS150_ATUALIZADO_MOEDAS_VIDA_ICON.zip"
+          ZIP="NEXUS150_SUPER_GAMES_LOADING.zip"
 
           if [ ! -f "$ZIP" ]; then
-            echo "ZIP nao encontrado na raiz do repositorio."
+            echo "ZIP nao encontrado na raiz!"
             ls -la
             exit 1
           fi
 
           rm -rf projeto
-          mkdir -p projeto
+          mkdir projeto
           unzip -oq "$ZIP" -d projeto
 
           if [ ! -f projeto/package.json ]; then
@@ -55,7 +54,12 @@ jobs:
             exit 1
           fi
 
-          echo "Fonte encontrada e extraida."
+          if [ ! -f projeto/www/super-games-loading.jpg ]; then
+            echo "Imagem SUPER GAMES nao encontrada!"
+            exit 1
+          fi
+
+          echo "Fonte SUPER GAMES encontrada."
 
       - name: Instalar Capacitor
         run: |
@@ -66,7 +70,7 @@ jobs:
           npm install @capacitor/core@6 @capacitor/android@6
           npm install --save-dev @capacitor/cli@6
 
-      - name: Criar Android
+      - name: Criar plataforma Android
         run: |
           set -e
           cd projeto
@@ -77,7 +81,7 @@ jobs:
 
           npx cap sync android
 
-      - name: Corrigir recursos Android e gerar icone
+      - name: Aplicar icone NEXUS 150
         run: |
           set -e
           cd projeto
@@ -85,39 +89,21 @@ jobs:
           python <<'PY'
           from pathlib import Path
           from PIL import Image
-          import re
 
-          res = Path("android/app/src/main/res")
+          icon = Path("nexus150-icon.png")
 
-          # Remove nomes de recursos invalidos, incluindo original-icon.png
-          for p in list(res.rglob("*")):
-              if p.is_file():
-                  name = p.stem
-                  if not re.fullmatch(r"[a-z0-9_]+", name):
-                      print("Removendo recurso invalido:", p)
-                      p.unlink()
-
-          # Procura o icone enviado dentro do ZIP
-          candidates = [
-              Path("nexus150-icon.png"),
-              Path("www/nexus150-icon.png"),
-              Path("www/icon.png"),
-              Path("www/app-icon.png"),
-          ]
-
-          icon = next((p for p in candidates if p.exists()), None)
-
-          if icon is None:
-              raise SystemExit("Icone nexus150-icon.png nao encontrado!")
+          if not icon.exists():
+              raise SystemExit("nexus150-icon.png nao encontrado!")
 
           source = Image.open(icon).convert("RGBA")
 
-          # Recorte central quadrado
           w, h = source.size
           side = min(w, h)
-          left = (w - side) // 2
-          top = (h - side) // 2
-          source = source.crop((left, top, left + side, top + side))
+          x = (w - side) // 2
+          y = (h - side) // 2
+          source = source.crop((x, y, x + side, y + side))
+
+          res = Path("android/app/src/main/res")
 
           sizes = {
               "mipmap-mdpi": 48,
@@ -128,18 +114,17 @@ jobs:
           }
 
           for folder, size in sizes.items():
-              d = res / folder
-              d.mkdir(parents=True, exist_ok=True)
+              dest = res / folder
+              dest.mkdir(parents=True, exist_ok=True)
 
               img = source.resize((size, size), Image.Resampling.LANCZOS)
-              img.save(d / "ic_launcher.png")
-              img.save(d / "ic_launcher_round.png")
-              img.save(d / "ic_launcher_foreground.png")
+              img.save(dest / "ic_launcher.png")
+              img.save(dest / "ic_launcher_round.png")
 
-          print("Icone Nexus 150 aplicado:", icon)
+          print("Icone NEXUS 150 gerado.")
           PY
 
-      - name: Configurar manifest horizontal e icone
+      - name: Configurar orientacao e icone
         run: |
           set -e
           cd projeto
@@ -148,8 +133,8 @@ jobs:
           from pathlib import Path
           import re
 
-          manifest = Path("android/app/src/main/AndroidManifest.xml")
-          s = manifest.read_text()
+          p = Path("android/app/src/main/AndroidManifest.xml")
+          s = p.read_text()
 
           # Orientacao horizontal fixa
           s = re.sub(
@@ -166,7 +151,7 @@ jobs:
                   count=1
               )
 
-          # Launcher icon
+          # Icone do aplicativo
           s = re.sub(
               r'android:icon="[^"]*"',
               'android:icon="@mipmap/ic_launcher"',
@@ -186,35 +171,16 @@ jobs:
                   'android:roundIcon="@mipmap/ic_launcher_round"'
               )
 
-          manifest.write_text(s)
-          print("Manifest configurado.")
+          p.write_text(s)
+          print("Manifest atualizado.")
           PY
 
-      - name: Remover tela de carregamento e sincronizar
+      - name: Sincronizar e preparar tela
         run: |
           set -e
           cd projeto
 
           npx cap sync android
-
-          python <<'PY'
-          from pathlib import Path
-          import json
-
-          p = Path("capacitor.config.json")
-          cfg = json.loads(p.read_text())
-
-          cfg.setdefault("plugins", {})
-          cfg["plugins"]["SplashScreen"] = {
-              "launchShowDuration": 0,
-              "launchAutoHide": True,
-              "showSpinner": False,
-              "backgroundColor": "#000000"
-          }
-
-          p.write_text(json.dumps(cfg, indent=2))
-          print("Splash configurado.")
-          PY
 
       - name: Limpar nomes invalidos de recursos
         run: |
@@ -226,7 +192,7 @@ jobs:
             name="${base%.*}"
 
             if ! echo "$name" | grep -Eq '^[a-z0-9_]+$'; then
-              echo "Removendo nome invalido: $f"
+              echo "Removendo recurso invalido: $f"
               rm -f "$f"
             fi
           done
@@ -239,27 +205,27 @@ jobs:
           chmod +x gradlew
           ./gradlew clean assembleDebug
 
-      - name: Verificar APK
+      - name: Conferir APK
         run: |
           set -e
 
           APK="projeto/android/app/build/outputs/apk/debug/app-debug.apk"
 
           if [ ! -f "$APK" ]; then
-            echo "APK nao foi encontrado!"
+            echo "APK nao foi gerado!"
             find projeto/android -name "*.apk"
             exit 1
           fi
 
           mkdir -p entrega
-          cp "$APK" entrega/NEXUS150-MOEDAS-VIDA-ICON.apk
+          cp "$APK" entrega/NEXUS150-SUPER-GAMES.apk
 
           ls -lh entrega/
 
-      - name: Publicar APK
+      - name: Disponibilizar APK
         uses: actions/upload-artifact@v4
         with:
-          name: NEXUS150-MOEDAS-VIDA-ICON
-          path: entrega/NEXUS150-MOEDAS-VIDA-ICON.apk
+          name: NEXUS150-SUPER-GAMES-APK
+          path: entrega/NEXUS150-SUPER-GAMES.apk
           retention-days: 7
           
