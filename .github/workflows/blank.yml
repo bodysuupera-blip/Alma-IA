@@ -1,5 +1,5 @@
 
-name: NEXUS 150 - ICON REDONDO + LOADING SUPER GAMES
+name: NEXUS 150 - CORRECAO CAPACITOR APK
 
 on:
   workflow_dispatch:
@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout repositorio
+      - name: Checkout
         uses: actions/checkout@v4
 
       - name: Configurar Java
@@ -26,34 +26,35 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Encontrar e extrair ZIP atualizado
+      - name: Encontrar ZIP da fonte
         shell: bash
         run: |
           set -e
-          ZIP="NEXUS150_DUAS_ATUALIZACOES.zip"
+          ZIP=$(find . -maxdepth 2 -type f -name '*.zip' \
+            ! -name '*SEM-SPLASH*' | head -n 1)
 
-          if [ ! -f "$ZIP" ]; then
-            echo "ZIP atualizado nao encontrado na raiz."
-            find . -maxdepth 2 -type f -name '*.zip'
+          if [ -z "$ZIP" ]; then
+            echo "Nenhum ZIP da fonte encontrado."
+            find . -maxdepth 3 -type f
             exit 1
           fi
 
-          mkdir -p appsrc
-          unzip -q "$ZIP" -d appsrc
+          echo "ZIP encontrado: $ZIP"
+          mkdir -p projeto
+          unzip -oq "$ZIP" -d extraido
 
-          PKG=$(find appsrc -type f -name package.json | head -n 1)
+          PKG=$(find extraido -type f -name package.json | head -n 1)
 
           if [ -z "$PKG" ]; then
-            echo "package.json nao encontrado dentro do ZIP."
-            find appsrc -maxdepth 4 -type f
+            echo "package.json nao encontrado dentro da fonte."
+            find extraido -maxdepth 4 -type f
             exit 1
           fi
 
           ROOT=$(dirname "$PKG")
-          mkdir -p projeto
           cp -a "$ROOT"/. projeto/
 
-      - name: Instalar e preparar Capacitor Android
+      - name: Corrigir dependencias Capacitor
         shell: bash
         run: |
           set -e
@@ -61,136 +62,54 @@ jobs:
 
           npm install
 
+          npm install @capacitor/core@7 @capacitor/android@7
+          npm install --save-dev @capacitor/cli@7
+
+          if [ ! -f capacitor.config.json ] && [ ! -f capacitor.config.ts ]; then
+            cat > capacitor.config.json <<'EOF'
+          {
+            "appId": "com.nexus150.game",
+            "appName": "Nexus 150",
+            "webDir": "www",
+            "bundledWebRuntime": false
+            }
+          EOF
+          fi
+
           if [ ! -d android ]; then
             npx cap add android
           fi
 
           npx cap sync android
 
-      - name: Gerar icones circulares e adaptativos
+      - name: Corrigir orientacao horizontal
         shell: bash
         run: |
           set -e
-          cd projeto
-          pip install Pillow
+          MANIFEST="projeto/android/app/src/main/AndroidManifest.xml"
 
-          ICON="nexus150-icon.png"
-
-          if [ ! -f "$ICON" ]; then
-            ICON=$(find . -type f -iname 'nexus150-icon.png' | head -n 1)
-          fi
-
-          if [ -z "$ICON" ] || [ ! -f "$ICON" ]; then
-            echo "Imagem nexus150-icon.png nao encontrada no ZIP."
-            find . -type f -iname '*.png'
-            exit 1
-          fi
-
-          export ICON
-
-          python - <<'PY'
-          from PIL import Image, ImageDraw
-          import os
-
-          icon = Image.open(os.environ['ICON']).convert('RGBA')
-
-          side = min(icon.size)
-          x = (icon.width - side) // 2
-          y = (icon.height - side) // 2
-
-          icon = icon.crop((x, y, x + side, y + side))
-          icon = icon.resize((1024, 1024), Image.Resampling.LANCZOS)
-
-          mask = Image.new('L', (1024, 1024), 0)
-          ImageDraw.Draw(mask).ellipse((4, 4, 1020, 1020), fill=255)
-          icon.putalpha(mask)
-
-          res = 'android/app/src/main/res'
-          os.makedirs(res + '/drawable', exist_ok=True)
-
-          icon.save(res + '/drawable/nexus_foreground.png')
-
-          sizes = {
-              'mipmap-mdpi': 48,
-              'mipmap-hdpi': 72,
-              'mipmap-xhdpi': 96,
-              'mipmap-xxhdpi': 144,
-              'mipmap-xxxhdpi': 192
-          }
-
-          for folder, size in sizes.items():
-              p = res + '/' + folder
-              os.makedirs(p, exist_ok=True)
-
-              resized = icon.resize(
-                  (size, size),
-                  Image.Resampling.LANCZOS
-              )
-
-              resized.save(p + '/ic_launcher.png')
-              resized.save(p + '/ic_launcher_round.png')
-
-          p = res + '/mipmap-anydpi-v26'
-          os.makedirs(p, exist_ok=True)
-
-          xml = '''<?xml version="1.0" encoding="utf-8"?>
-          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-              <background android:drawable="@color/nexus_icon_background"/>
-              <foreground android:drawable="@drawable/nexus_foreground"/>
-          </adaptive-icon>'''
-
-          for name in ('ic_launcher.xml', 'ic_launcher_round.xml'):
-              with open(p + '/' + name, 'w') as f:
-                  f.write(xml)
-
-          v = res + '/values'
-          os.makedirs(v, exist_ok=True)
-
-          with open(v + '/nexus_icon_background.xml', 'w') as f:
-              f.write('''<?xml version="1.0" encoding="utf-8"?>
-          <resources>
-              <color name="nexus_icon_background">#000000</color>
-          </resources>''')
-
-          print('Icones gerados.')
-          PY
-
-      - name: Ajustar Manifest
-        shell: bash
-        run: |
-          set -e
-          M="projeto/android/app/src/main/AndroidManifest.xml"
-
-          python - "$M" <<'PY'
-          import re, sys
-
-          p = sys.argv[1]
-          s = open(p, encoding='utf-8').read()
-
-          s = re.sub(
-              r'android:icon="[^"]*"',
-              'android:icon="@mipmap/ic_launcher"',
+          if [ -f "$MANIFEST" ]; then
+            python - "$MANIFEST" <<'PY'
+          import re,sys
+          p=sys.argv[1]
+          s=open(p,encoding="utf-8").read()
+          s=re.sub(
+              r'android:screenOrientation="[^"]*"',
+              'android:screenOrientation="landscape"',
               s
           )
-
-          if 'android:roundIcon=' in s:
-              s = re.sub(
-                  r'android:roundIcon="[^"]*"',
-                  'android:roundIcon="@mipmap/ic_launcher_round"',
-                  s
-              )
-          else:
-              s = s.replace(
-                  'android:icon="@mipmap/ic_launcher"',
-                  'android:icon="@mipmap/ic_launcher" '
-                  'android:roundIcon="@mipmap/ic_launcher_round"',
+          if 'android:screenOrientation=' not in s:
+              s=s.replace(
+                  '<activity',
+                  '<activity android:screenOrientation="landscape"',
                   1
               )
-
-          open(p, 'w', encoding='utf-8').write(s)
+          open(p,'w',encoding="utf-8").write(s)
           PY
+          fi
 
-      - name: Build APK debug
+      - name: Gerar APK
+        shell: bash
         run: |
           set -e
           cd projeto/android
@@ -200,7 +119,7 @@ jobs:
       - name: Publicar APK
         uses: actions/upload-artifact@v4
         with:
-          name: NEXUS150-ICON-ROUND-LOADING-UPDATED
+          name: NEXUS150-APK-CORRIGIDO
           path: projeto/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           
