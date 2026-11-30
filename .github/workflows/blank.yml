@@ -1,5 +1,5 @@
 
-name: NEXUS 150 - SUPER GAMES LOADING
+name: NEXUS 150 - SUPER GAMES E ICONE DEFINITIVO
 
 on:
   workflow_dispatch:
@@ -23,18 +23,17 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Instalar ferramentas
-        run: |
-          python -m pip install --upgrade pip pillow
+      - name: Instalar Pillow
+        run: pip install pillow
 
-      - name: Extrair fonte SUPER GAMES
+      - name: Extrair ZIP atualizado
         run: |
           set -e
 
           ZIP="NEXUS150_SUPER_GAMES_LOADING.zip"
 
           if [ ! -f "$ZIP" ]; then
-            echo "ZIP nao encontrado na raiz!"
+            echo "ZIP nao encontrado na raiz do repositorio!"
             ls -la
             exit 1
           fi
@@ -43,25 +42,16 @@ jobs:
           mkdir projeto
           unzip -oq "$ZIP" -d projeto
 
-          if [ ! -f projeto/package.json ]; then
-            echo "package.json nao encontrado!"
-            find projeto -maxdepth 4 -type f
-            exit 1
-          fi
+          test -f projeto/package.json
+          test -f projeto/www/index.html
+          test -f projeto/www/game.js
+          test -f projeto/www/style.css
+          test -f projeto/www/super-games-loading.jpg
+          test -f projeto/nexus150-icon.png
 
-          if [ ! -f projeto/www/index.html ]; then
-            echo "index.html nao encontrado!"
-            exit 1
-          fi
+          echo "Fonte correta confirmada."
 
-          if [ ! -f projeto/www/super-games-loading.jpg ]; then
-            echo "Imagem SUPER GAMES nao encontrada!"
-            exit 1
-          fi
-
-          echo "Fonte SUPER GAMES encontrada."
-
-      - name: Instalar Capacitor
+      - name: Instalar dependencias
         run: |
           set -e
           cd projeto
@@ -70,7 +60,7 @@ jobs:
           npm install @capacitor/core@6 @capacitor/android@6
           npm install --save-dev @capacitor/cli@6
 
-      - name: Criar plataforma Android
+      - name: Criar Android e sincronizar
         run: |
           set -e
           cd projeto
@@ -81,7 +71,7 @@ jobs:
 
           npx cap sync android
 
-      - name: Aplicar icone NEXUS 150
+      - name: Aplicar icone definitivo depois da sincronizacao
         run: |
           set -e
           cd projeto
@@ -89,42 +79,64 @@ jobs:
           python <<'PY'
           from pathlib import Path
           from PIL import Image
+          import shutil
 
-          icon = Path("nexus150-icon.png")
+          source = Path("nexus150-icon.png")
+          if not source.exists():
+              raise SystemExit("nexus150-icon.png nao encontrado")
 
-          if not icon.exists():
-              raise SystemExit("nexus150-icon.png nao encontrado!")
+          image = Image.open(source).convert("RGBA")
 
-          source = Image.open(icon).convert("RGBA")
-
-          w, h = source.size
+          # Recorte quadrado central
+          w, h = image.size
           side = min(w, h)
           x = (w - side) // 2
           y = (h - side) // 2
-          source = source.crop((x, y, x + side, y + side))
+          image = image.crop((x, y, x + side, y + side))
 
           res = Path("android/app/src/main/res")
+
+          # Remove icons adaptativos antigos que podem sobrescrever o novo
+          for folder in res.glob("mipmap-*"):
+              if folder.is_dir():
+                  for name in [
+                      "ic_launcher.xml",
+                      "ic_launcher_round.xml",
+                      "ic_launcher_foreground.xml",
+                      "ic_launcher_background.xml"
+                  ]:
+                      p = folder / name
+                      if p.exists():
+                          p.unlink()
 
           sizes = {
               "mipmap-mdpi": 48,
               "mipmap-hdpi": 72,
               "mipmap-xhdpi": 96,
               "mipmap-xxhdpi": 144,
-              "mipmap-xxxhdpi": 192,
+              "mipmap-xxxhdpi": 192
           }
 
           for folder, size in sizes.items():
               dest = res / folder
               dest.mkdir(parents=True, exist_ok=True)
 
-              img = source.resize((size, size), Image.Resampling.LANCZOS)
-              img.save(dest / "ic_launcher.png")
-              img.save(dest / "ic_launcher_round.png")
+              icon = image.resize((size, size), Image.Resampling.LANCZOS)
+              icon.save(dest / "ic_launcher.png")
+              icon.save(dest / "ic_launcher_round.png")
 
-          print("Icone NEXUS 150 gerado.")
+          # Limpa nomes invalidos de recursos Android
+          for p in res.rglob("*"):
+              if p.is_file():
+                  name = p.stem
+                  import re
+                  if not re.fullmatch(r"[a-z0-9_]+", name):
+                      p.unlink()
+
+          print("Icone novo aplicado em todas as densidades.")
           PY
 
-      - name: Configurar orientacao e icone
+      - name: Corrigir Manifest Android
         run: |
           set -e
           cd projeto
@@ -136,22 +148,22 @@ jobs:
           p = Path("android/app/src/main/AndroidManifest.xml")
           s = p.read_text()
 
-          # Orientacao horizontal fixa
+          # Forca orientacao horizontal
           s = re.sub(
               r'android:screenOrientation="[^"]*"',
               'android:screenOrientation="landscape"',
               s
           )
 
-          if 'android:screenOrientation=' not in s:
+          if "android:screenOrientation=" not in s:
               s = re.sub(
-                  r'<activity\b',
+                  r"<activity\\b",
                   '<activity android:screenOrientation="landscape"',
                   s,
                   count=1
               )
 
-          # Icone do aplicativo
+          # Icone normal e redondo
           s = re.sub(
               r'android:icon="[^"]*"',
               'android:icon="@mipmap/ic_launcher"',
@@ -164,7 +176,7 @@ jobs:
               s
           )
 
-          if 'android:roundIcon=' not in s:
+          if "android:roundIcon=" not in s:
               s = s.replace(
                   'android:icon="@mipmap/ic_launcher"',
                   'android:icon="@mipmap/ic_launcher" '
@@ -175,14 +187,71 @@ jobs:
           print("Manifest atualizado.")
           PY
 
-      - name: Sincronizar e preparar tela
+      - name: Garantir imagem SUPER GAMES na tela inicial
+        run: |
+          set -e
+          cd projeto
+
+          python <<'PY'
+          from pathlib import Path
+
+          html = Path("www/index.html")
+          s = html.read_text()
+
+          if "super-games-loading.jpg" not in s:
+              raise SystemExit("Imagem de carregamento nao esta no HTML!")
+
+          if "Carregando para entrar no jogo" not in s:
+              raise SystemExit("Texto de carregamento nao encontrado!")
+
+          image = Path("www/super-games-loading.jpg")
+          if not image.exists():
+              raise SystemExit("Imagem SUPER GAMES ausente!")
+
+          print("Tela SUPER GAMES confirmada no HTML.")
+          PY
+
+      - name: Sincronizar Android sem sobrescrever icone
         run: |
           set -e
           cd projeto
 
           npx cap sync android
 
-      - name: Limpar nomes invalidos de recursos
+          # Reaplica o icone depois do sync para evitar substituicao
+          python <<'PY'
+          from pathlib import Path
+          from PIL import Image
+
+          source = Path("nexus150-icon.png")
+          image = Image.open(source).convert("RGBA")
+
+          w, h = image.size
+          side = min(w, h)
+          x = (w - side) // 2
+          y = (h - side) // 2
+          image = image.crop((x, y, x + side, y + side))
+
+          res = Path("android/app/src/main/res")
+          sizes = {
+              "mipmap-mdpi": 48,
+              "mipmap-hdpi": 72,
+              "mipmap-xhdpi": 96,
+              "mipmap-xxhdpi": 144,
+              "mipmap-xxxhdpi": 192
+          }
+
+          for folder, size in sizes.items():
+              dest = res / folder
+              dest.mkdir(parents=True, exist_ok=True)
+              img = image.resize((size, size), Image.Resampling.LANCZOS)
+              img.save(dest / "ic_launcher.png")
+              img.save(dest / "ic_launcher_round.png")
+
+          print("Icone reaplicado apos sincronizacao.")
+          PY
+
+      - name: Limpar recursos Android invalidos
         run: |
           set -e
           cd projeto/android
@@ -212,20 +281,19 @@ jobs:
           APK="projeto/android/app/build/outputs/apk/debug/app-debug.apk"
 
           if [ ! -f "$APK" ]; then
-            echo "APK nao foi gerado!"
+            echo "APK nao encontrado!"
             find projeto/android -name "*.apk"
             exit 1
           fi
 
           mkdir -p entrega
-          cp "$APK" entrega/NEXUS150-SUPER-GAMES.apk
-
+          cp "$APK" entrega/NEXUS150-SUPER-GAMES-ICON-FIX.apk
           ls -lh entrega/
 
-      - name: Disponibilizar APK
+      - name: Publicar APK
         uses: actions/upload-artifact@v4
         with:
-          name: NEXUS150-SUPER-GAMES-APK
-          path: entrega/NEXUS150-SUPER-GAMES.apk
+          name: NEXUS150-SUPER-GAMES-ICON-FIX
+          path: entrega/NEXUS150-SUPER-GAMES-ICON-FIX.apk
           retention-days: 7
           
