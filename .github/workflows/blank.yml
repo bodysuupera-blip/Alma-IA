@@ -1,5 +1,5 @@
 
-name: NEXUS 150 - HORIZONTAL FIXO FINAL
+name: NEXUS 150 - MOEDAS VIDA DERROTA ICON
 
 on:
   workflow_dispatch:
@@ -12,53 +12,61 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Configurar Java 17
+      - name: Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Configurar Node
+      - name: Node.js 20
         uses: actions/setup-node@v4
         with:
           node-version: '20'
 
-      - name: Instalar Pillow
-        run: pip install pillow
+      - name: Instalar ferramentas
+        run: |
+          set -e
+          python -m pip install --upgrade pip pillow
 
-      - name: Recuperar fonte NEXUS 150
+      - name: Extrair fonte NEXUS 150
         run: |
           set -e
 
-          ZIP="NEXUS150_FONTE_RECUPERADA_CONTINUAR.zip"
+          ZIP="NEXUS150_ATUALIZADO_MOEDAS_VIDA_ICON.zip"
 
           if [ ! -f "$ZIP" ]; then
-            echo "ZIP da fonte nao encontrado na raiz."
+            echo "ZIP nao encontrado na raiz do repositorio."
             ls -la
             exit 1
           fi
 
           rm -rf projeto
-          mkdir projeto
+          mkdir -p projeto
           unzip -oq "$ZIP" -d projeto
 
           if [ ! -f projeto/package.json ]; then
             echo "package.json nao encontrado!"
-            find projeto -maxdepth 3 -type f
+            find projeto -maxdepth 4 -type f
             exit 1
           fi
 
-          echo "Fonte recuperada com sucesso."
+          if [ ! -f projeto/www/index.html ]; then
+            echo "index.html nao encontrado!"
+            exit 1
+          fi
 
-      - name: Instalar dependencias
+          echo "Fonte encontrada e extraida."
+
+      - name: Instalar Capacitor
         run: |
           set -e
           cd projeto
+
           npm install
           npm install @capacitor/core@6 @capacitor/android@6
           npm install --save-dev @capacitor/cli@6
 
-      - name: Preparar Android
+      - name: Criar Android
         run: |
           set -e
           cd projeto
@@ -69,7 +77,69 @@ jobs:
 
           npx cap sync android
 
-      - name: Fixar orientacao horizontal
+      - name: Corrigir recursos Android e gerar icone
+        run: |
+          set -e
+          cd projeto
+
+          python <<'PY'
+          from pathlib import Path
+          from PIL import Image
+          import re
+
+          res = Path("android/app/src/main/res")
+
+          # Remove nomes de recursos invalidos, incluindo original-icon.png
+          for p in list(res.rglob("*")):
+              if p.is_file():
+                  name = p.stem
+                  if not re.fullmatch(r"[a-z0-9_]+", name):
+                      print("Removendo recurso invalido:", p)
+                      p.unlink()
+
+          # Procura o icone enviado dentro do ZIP
+          candidates = [
+              Path("nexus150-icon.png"),
+              Path("www/nexus150-icon.png"),
+              Path("www/icon.png"),
+              Path("www/app-icon.png"),
+          ]
+
+          icon = next((p for p in candidates if p.exists()), None)
+
+          if icon is None:
+              raise SystemExit("Icone nexus150-icon.png nao encontrado!")
+
+          source = Image.open(icon).convert("RGBA")
+
+          # Recorte central quadrado
+          w, h = source.size
+          side = min(w, h)
+          left = (w - side) // 2
+          top = (h - side) // 2
+          source = source.crop((left, top, left + side, top + side))
+
+          sizes = {
+              "mipmap-mdpi": 48,
+              "mipmap-hdpi": 72,
+              "mipmap-xhdpi": 96,
+              "mipmap-xxhdpi": 144,
+              "mipmap-xxxhdpi": 192,
+          }
+
+          for folder, size in sizes.items():
+              d = res / folder
+              d.mkdir(parents=True, exist_ok=True)
+
+              img = source.resize((size, size), Image.Resampling.LANCZOS)
+              img.save(d / "ic_launcher.png")
+              img.save(d / "ic_launcher_round.png")
+              img.save(d / "ic_launcher_foreground.png")
+
+          print("Icone Nexus 150 aplicado:", icon)
+          PY
+
+      - name: Configurar manifest horizontal e icone
         run: |
           set -e
           cd projeto
@@ -78,9 +148,10 @@ jobs:
           from pathlib import Path
           import re
 
-          p = Path("android/app/src/main/AndroidManifest.xml")
-          s = p.read_text()
+          manifest = Path("android/app/src/main/AndroidManifest.xml")
+          s = manifest.read_text()
 
+          # Orientacao horizontal fixa
           s = re.sub(
               r'android:screenOrientation="[^"]*"',
               'android:screenOrientation="landscape"',
@@ -88,20 +159,43 @@ jobs:
           )
 
           if 'android:screenOrientation=' not in s:
-              s = s.replace(
-                  '<activity',
+              s = re.sub(
+                  r'<activity\b',
                   '<activity android:screenOrientation="landscape"',
-                  1
+                  s,
+                  count=1
               )
 
-          p.write_text(s)
-          print("Horizontal fixo configurado.")
+          # Launcher icon
+          s = re.sub(
+              r'android:icon="[^"]*"',
+              'android:icon="@mipmap/ic_launcher"',
+              s
+          )
+
+          s = re.sub(
+              r'android:roundIcon="[^"]*"',
+              'android:roundIcon="@mipmap/ic_launcher_round"',
+              s
+          )
+
+          if 'android:roundIcon=' not in s:
+              s = s.replace(
+                  'android:icon="@mipmap/ic_launcher"',
+                  'android:icon="@mipmap/ic_launcher" '
+                  'android:roundIcon="@mipmap/ic_launcher_round"'
+              )
+
+          manifest.write_text(s)
+          print("Manifest configurado.")
           PY
 
-      - name: Remover splash e ajustar tela cheia
+      - name: Remover tela de carregamento e sincronizar
         run: |
           set -e
           cd projeto
+
+          npx cap sync android
 
           python <<'PY'
           from pathlib import Path
@@ -119,71 +213,53 @@ jobs:
           }
 
           p.write_text(json.dumps(cfg, indent=2))
-          print("Splash com duracao zero configurado.")
+          print("Splash configurado.")
           PY
 
-          python <<'PY'
-          from pathlib import Path
-
-          css = """
-          html, body {
-            margin: 0 !important;
-            padding: 0 !important;
-            width: 100% !important;
-            height: 100% !important;
-            overflow: hidden !important;
-            overscroll-behavior: none !important;
-            touch-action: none !important;
-          }
-
-          body {
-            position: fixed !important;
-            inset: 0 !important;
-          }
-          """
-
-          for p in [
-              Path("www/style.css"),
-              Path("www/css/style.css")
-          ]:
-              if p.exists():
-                  p.write_text(p.read_text() + "\\n" + css)
-                  print("Tela sem rolagem aplicada:", p)
-                  break
-          PY
-
-      - name: Sincronizar Android
+      - name: Limpar nomes invalidos de recursos
         run: |
           set -e
-          cd projeto
-          npx cap sync android
+          cd projeto/android
+
+          find app/src/main/res -type f | while read f; do
+            base=$(basename "$f")
+            name="${base%.*}"
+
+            if ! echo "$name" | grep -Eq '^[a-z0-9_]+$'; then
+              echo "Removendo nome invalido: $f"
+              rm -f "$f"
+            fi
+          done
 
       - name: Compilar APK
         run: |
           set -e
           cd projeto/android
+
           chmod +x gradlew
           ./gradlew clean assembleDebug
 
-      - name: Conferir APK
+      - name: Verificar APK
         run: |
           set -e
+
           APK="projeto/android/app/build/outputs/apk/debug/app-debug.apk"
 
           if [ ! -f "$APK" ]; then
-            echo "APK nao foi gerado."
-            find projeto/android/app/build/outputs -type f
+            echo "APK nao foi encontrado!"
+            find projeto/android -name "*.apk"
             exit 1
           fi
 
           mkdir -p entrega
-          cp "$APK" entrega/NEXUS150-HORIZONTAL.apk
+          cp "$APK" entrega/NEXUS150-MOEDAS-VIDA-ICON.apk
+
           ls -lh entrega/
 
-      - name: Disponibilizar APK
+      - name: Publicar APK
         uses: actions/upload-artifact@v4
         with:
-          name: NEXUS150-HORIZONTAL
-          path: entrega/NEXUS150-HORIZONTAL.apk
+          name: NEXUS150-MOEDAS-VIDA-ICON
+          path: entrega/NEXUS150-MOEDAS-VIDA-ICON.apk
           retention-days: 7
           
