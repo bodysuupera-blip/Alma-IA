@@ -1,125 +1,60 @@
 
-name: NEXUS 150 - CORRECAO CAPACITOR APK
+name: NEXUS 150 - ATUALIZACAO
 
 on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
-  construir:
+  build:
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Configurar Java
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
-
-      - name: Configurar Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-
-      - name: Encontrar ZIP da fonte
-        shell: bash
+      - name: Localizar ZIP atualizado
         run: |
           set -e
-          ZIP=$(find . -maxdepth 2 -type f -name '*.zip' \
-            ! -name '*SEM-SPLASH*' | head -n 1)
+          ZIP=$(find . -type f -name "NEXUS150_ATUALIZADO.zip" | head -n 1)
 
           if [ -z "$ZIP" ]; then
-            echo "Nenhum ZIP da fonte encontrado."
-            find . -maxdepth 3 -type f
+            echo "ZIP NEXUS150_ATUALIZADO.zip não encontrado"
             exit 1
           fi
 
-          echo "ZIP encontrado: $ZIP"
-          mkdir -p projeto
-          unzip -oq "$ZIP" -d extraido
+          mkdir -p extracted
+          unzip -o "$ZIP" -d extracted
 
-          PKG=$(find extraido -type f -name package.json | head -n 1)
-
-          if [ -z "$PKG" ]; then
-            echo "package.json nao encontrado dentro da fonte."
-            find extraido -maxdepth 4 -type f
-            exit 1
-          fi
-
-          ROOT=$(dirname "$PKG")
-          cp -a "$ROOT"/. projeto/
-
-      - name: Corrigir dependencias Capacitor
-        shell: bash
+      - name: Preparar arquivos do jogo
         run: |
           set -e
-          cd projeto
 
-          npm install
-
-          npm install @capacitor/core@7 @capacitor/android@7
-          npm install --save-dev @capacitor/cli@7
-
-          if [ ! -f capacitor.config.json ] && [ ! -f capacitor.config.ts ]; then
-            cat > capacitor.config.json <<'EOF'
-          {
-            "appId": "com.nexus150.game",
-            "appName": "Nexus 150",
-            "webDir": "www",
-            "bundledWebRuntime": false
-            }
-          EOF
+          if [ -f extracted/index.html ]; then
+            cp extracted/index.html index.html
           fi
 
-          if [ ! -d android ]; then
-            npx cap add android
+          if [ -f extracted/game.js ]; then
+            cp extracted/game.js game.js
           fi
 
-          npx cap sync android
+          if [ -f extracted/style.css ]; then
+            cp extracted/style.css style.css
+          fi
 
-      - name: Corrigir orientacao horizontal
-        shell: bash
+          if [ -f extracted/welcome.png ]; then
+            cp extracted/welcome.png welcome.png
+          fi
+
+      - name: Commit atualização
         run: |
-          set -e
-          MANIFEST="projeto/android/app/src/main/AndroidManifest.xml"
+          git config user.name "github-actions"
+          git config user.email "github-actions@github.com"
 
-          if [ -f "$MANIFEST" ]; then
-            python - "$MANIFEST" <<'PY'
-          import re,sys
-          p=sys.argv[1]
-          s=open(p,encoding="utf-8").read()
-          s=re.sub(
-              r'android:screenOrientation="[^"]*"',
-              'android:screenOrientation="landscape"',
-              s
-          )
-          if 'android:screenOrientation=' not in s:
-              s=s.replace(
-                  '<activity',
-                  '<activity android:screenOrientation="landscape"',
-                  1
-              )
-          open(p,'w',encoding="utf-8").write(s)
-          PY
-          fi
+          git add .
+          git commit -m "Atualiza Nexus 150: fantasmas e tela de derrota" || echo "Sem alterações"
 
-      - name: Gerar APK
-        shell: bash
-        run: |
-          set -e
-          cd projeto/android
-          chmod +x gradlew
-          ./gradlew clean assembleDebug
-
-      - name: Publicar APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: NEXUS150-APK-CORRIGIDO
-          path: projeto/android/app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
+          git push
           
