@@ -1,5 +1,5 @@
 
-name: NEXUS 150 - ATUALIZACAO
+name: NEXUS 150 - ATUALIZAR E GERAR ARTEFATO
 
 on:
   workflow_dispatch:
@@ -15,46 +15,71 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Localizar ZIP atualizado
+      - name: Localizar ZIP de origem
         run: |
           set -e
           ZIP=$(find . -type f -name "NEXUS150_ATUALIZADO.zip" | head -n 1)
 
           if [ -z "$ZIP" ]; then
-            echo "ZIP NEXUS150_ATUALIZADO.zip não encontrado"
+            echo "ZIP de origem não encontrado"
             exit 1
           fi
 
-          mkdir -p extracted
+          mkdir -p extracted package
           unzip -o "$ZIP" -d extracted
 
-      - name: Preparar arquivos do jogo
+      - name: Localizar arquivos do jogo
         run: |
           set -e
 
-          if [ -f extracted/index.html ]; then
-            cp extracted/index.html index.html
+          INDEX=$(find extracted -type f -name "index.html" | head -n 1)
+
+          if [ -z "$INDEX" ]; then
+            echo "index.html não encontrado"
+            exit 1
           fi
 
-          if [ -f extracted/game.js ]; then
-            cp extracted/game.js game.js
-          fi
+          GAME_DIR=$(dirname "$INDEX")
 
-          if [ -f extracted/style.css ]; then
-            cp extracted/style.css style.css
-          fi
+          cp "$GAME_DIR/index.html" package/
 
-          if [ -f extracted/welcome.png ]; then
-            cp extracted/welcome.png welcome.png
-          fi
+          for FILE in game.js style.css welcome.png; do
+            if [ -f "$GAME_DIR/$FILE" ]; then
+              cp "$GAME_DIR/$FILE" package/
+            fi
+          done
 
-      - name: Commit atualização
+      - name: Atualizar arquivos no repositório
         run: |
+          set -e
+
+          cp package/index.html ./index.html
+
+          for FILE in game.js style.css welcome.png; do
+            if [ -f "package/$FILE" ]; then
+              cp "package/$FILE" "./$FILE"
+            fi
+          done
+
           git config user.name "github-actions"
           git config user.email "github-actions@github.com"
 
-          git add .
-          git commit -m "Atualiza Nexus 150: fantasmas e tela de derrota" || echo "Sem alterações"
-
+          git add index.html game.js style.css welcome.png
+          git commit -m "Atualiza Nexus 150" || echo "Sem alterações"
           git push
+
+      - name: Gerar ZIP do jogo
+        run: |
+          set -e
+          cd package
+          zip -r ../NEXUS150_ATUALIZADO.zip .
+          cd ..
+
+      - name: Publicar artefato
+        uses: actions/upload-artifact@v4
+        with:
+          name: NEXUS150_ATUALIZADO
+          path: NEXUS150_ATUALIZADO.zip
+          retention-days: 30
+          if-no-files-found: error
           
