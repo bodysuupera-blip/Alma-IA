@@ -1,85 +1,114 @@
 
-name: NEXUS 150 - ATUALIZAR E GERAR ARTEFATO
+name: NEXUS 150 - Atualizar abertura e gerar APK
 
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - '**'
+      - '.github/workflows/nexus150-android.yml'
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout
+      - name: Baixar repositório
         uses: actions/checkout@v4
 
-      - name: Localizar ZIP de origem
+      - name: Preparar Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Preparar Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Localizar fonte do jogo
+        shell: bash
         run: |
           set -e
-          ZIP=$(find . -type f -name "NEXUS150_ATUALIZADO.zip" | head -n 1)
+          mkdir -p source_unpack
+          find . -maxdepth 3 -type f -name '*.zip' \
+            ! -path './source_unpack/*' | while read z; do
+              unzip -oq "$z" -d source_unpack
+          done
 
-          if [ -z "$ZIP" ]; then
-            echo "ZIP de origem não encontrado"
+          PROJECT=""
+          while IFS= read -r p; do
+            d=$(dirname "$p")
+            if [ -f "$d/capacitor.config.json" ] || \
+               [ -f "$d/capacitor.config.ts" ]; then
+              PROJECT="$d"
+              break
+            fi
+          done < <(find . -type f -name package.json \
+            ! -path './.git/*' \
+            ! -path './node_modules/*' \
+            ! -path './source_unpack/NEXUS150_ATUALIZACAO_ABERTURA/*')
+
+          if [ -z "$PROJECT" ]; then
+            echo "ERRO: Fonte Capacitor não encontrada."
             exit 1
           fi
 
-          mkdir -p extracted package
-          unzip -o "$ZIP" -d extracted
+          echo "PROJECT_DIR=$PROJECT" >> "$GITHUB_ENV"
+          echo "Fonte encontrada: $PROJECT"
 
-      - name: Localizar arquivos do jogo
+      - name: Aplicar nova tela de abertura
+        shell: bash
         run: |
           set -e
+          mkdir -p /tmp/nexus_update
+          unzip -oq NEXUS150_ATUALIZACAO_ABERTURA.zip \
+            -d /tmp/nexus_update
 
-          INDEX=$(find extracted -type f -name "index.html" | head -n 1)
+          cp /tmp/nexus_update/NEXUS150_ATUALIZACAO_ABERTURA/aplicar_abertura.py \
+            "$PROJECT_DIR/"
 
-          if [ -z "$INDEX" ]; then
-            echo "index.html não encontrado"
+          mkdir -p "$PROJECT_DIR/assets"
+          cp /tmp/nexus_update/NEXUS150_ATUALIZACAO_ABERTURA/assets/nexus150_boas_vindas.png \
+            "$PROJECT_DIR/assets/"
+
+          cd "$PROJECT_DIR"
+          python3 aplicar_abertura.py
+
+      - name: Instalar dependências
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: npm install
+
+      - name: Preparar projeto Android
+        working-directory: ${{ env.PROJECT_DIR }}
+        shell: bash
+        run: |
+          set -e
+          if [ ! -d android ]; then
+            npx cap add android
+          fi
+
+          if node -e "process.exit(require('./package.json').dependencies?.['@capacitor/cli'] || require('./package.json').devDependencies?.['@capacitor/cli'] ? 0 : 1)"; then
+            npx cap sync android
+          else
+            echo "Capacitor CLI não encontrado."
             exit 1
           fi
 
-          GAME_DIR=$(dirname "$INDEX")
-
-          cp "$GAME_DIR/index.html" package/
-
-          for FILE in game.js style.css welcome.png; do
-            if [ -f "$GAME_DIR/$FILE" ]; then
-              cp "$GAME_DIR/$FILE" package/
-            fi
-          done
-
-      - name: Atualizar arquivos no repositório
+      - name: Gerar APK Android
+        working-directory: ${{ env.PROJECT_DIR }}/android
         run: |
-          set -e
+          chmod +x gradlew
+          ./gradlew clean assembleDebug
 
-          cp package/index.html ./index.html
-
-          for FILE in game.js style.css welcome.png; do
-            if [ -f "package/$FILE" ]; then
-              cp "package/$FILE" "./$FILE"
-            fi
-          done
-
-          git config user.name "github-actions"
-          git config user.email "github-actions@github.com"
-
-          git add index.html game.js style.css welcome.png
-          git commit -m "Atualiza Nexus 150" || echo "Sem alterações"
-          git push
-
-      - name: Gerar ZIP do jogo
-        run: |
-          set -e
-          cd package
-          zip -r ../NEXUS150_ATUALIZADO.zip .
-          cd ..
-
-      - name: Publicar artefato
+      - name: Publicar APK
         uses: actions/upload-artifact@v4
         with:
-          name: NEXUS150_ATUALIZADO
-          path: NEXUS150_ATUALIZADO.zip
-          retention-days: 30
+          name: NEXUS-150-ANDROID-APK
+          path: ${{ env.PROJECT_DIR }}/android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           
