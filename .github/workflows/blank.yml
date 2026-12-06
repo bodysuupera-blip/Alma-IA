@@ -1,5 +1,5 @@
 
-name: NEXUS 150 - APK CORRIGIDO
+name: NEXUS 150 - APK ANDROID CORRIGIDO
 
 on:
   workflow_dispatch:
@@ -19,49 +19,63 @@ jobs:
       - name: Baixar repositório
         uses: actions/checkout@v4
 
-      - name: Configurar Java
+      - name: Configurar Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Configurar Node
+      - name: Configurar Node.js
         uses: actions/setup-node@v4
         with:
           node-version: '20'
 
-      - name: Preparar Python
+      - name: Configurar Python
         uses: actions/setup-python@v5
         with:
           python-version: '3.x'
 
-      - name: Extrair fontes ZIP
+      - name: Extrair arquivos ZIP
         shell: bash
         run: |
           set -e
-          mkdir -p source_unpack
 
-          while IFS= read -r zipfile; do
-            case "$zipfile" in
+          mkdir -p source_unpack /tmp/nexus-fix
+
+          FIX_ZIP=$(find . -type f \
+            -name 'NEXUS150_CORRECAO_ABERTURA.zip' \
+            ! -path './source_unpack/*' | head -1)
+
+          if [ -z "$FIX_ZIP" ]; then
+            echo "ERRO: Coloque NEXUS150_CORRECAO_ABERTURA.zip na raiz do repositorio."
+            exit 1
+          fi
+
+          unzip -oq "$FIX_ZIP" -d /tmp/nexus-fix
+
+          while IFS= read -r ZIP; do
+            case "$ZIP" in
               *NEXUS150_CORRECAO_ABERTURA.zip) continue ;;
             esac
 
-            echo "Extraindo: $zipfile"
-            folder="source_unpack/$(basename "$zipfile" .zip)"
-            mkdir -p "$folder"
-            unzip -oq "$zipfile" -d "$folder"
+            DEST="source_unpack/$(basename "$ZIP" .zip)"
+            mkdir -p "$DEST"
+            unzip -oq "$ZIP" -d "$DEST"
           done < <(find . -type f -name '*.zip' \
-            ! -path './source_unpack/*')
+            ! -path './source_unpack/*' \
+            ! -path './.git/*')
 
-      - name: Localizar projeto
+          echo "Arquivos ZIP extraidos."
+
+      - name: Encontrar projeto original
         shell: bash
         run: |
           set -e
 
           PROJECT=""
 
-          while IFS= read -r file; do
-            DIR=$(dirname "$file")
+          while IFS= read -r FILE; do
+            DIR=$(dirname "$FILE")
 
             if [ -f "$DIR/capacitor.config.json" ] || \
                [ -f "$DIR/capacitor.config.ts" ] || \
@@ -71,68 +85,99 @@ jobs:
             fi
           done < <(find . -type f -name package.json \
             ! -path './.git/*' \
-            ! -path './node_modules/*' \
-            ! -path './source_unpack/*/node_modules/*')
+            ! -path '*/node_modules/*')
 
           if [ -z "$PROJECT" ]; then
-            echo "ERRO: Projeto Capacitor não localizado."
-            echo "Arquivos encontrados no repositório:"
-            find . -maxdepth 5 -type f \
-              \( -name package.json \
-              -o -name 'capacitor.config.*' \
-              -o -name '*.zip' \
-              -o -name index.html \) | head -200
+            echo "ERRO: Projeto Capacitor nao encontrado."
+            echo "Arquivos localizados:"
+            find . -type f \( \
+              -name package.json -o \
+              -name 'capacitor.config.*' -o \
+              -name '*.zip' \
+            \) ! -path './.git/*' | head -200
             exit 1
           fi
 
-          echo "Projeto localizado: $PROJECT"
+          PROJECT=$(realpath "$PROJECT")
+
+          echo "Projeto encontrado: $PROJECT"
           echo "PROJECT_DIR=$PROJECT" >> "$GITHUB_ENV"
 
-      - name: Aplicar correção da abertura
+      - name: Aplicar correcao da abertura
         shell: bash
         run: |
           set -e
 
-          FIX=$(find . -type f \
-            -path '*/NEXUS150_CORRECAO_ABERTURA/aplicar_correcao.py' \
-            | head -1)
+          FIX=$(find /tmp/nexus-fix -type f \
+            -name aplicar_correcao.py | head -1)
 
           if [ -z "$FIX" ]; then
-            echo "ERRO: Script de correção não encontrado."
+            echo "ERRO: Script aplicar_correcao.py nao encontrado."
+            find /tmp/nexus-fix -type f
             exit 1
           fi
 
           FIX_DIR=$(dirname "$FIX")
 
-          cp "$FIX" "$PROJECT_DIR/"
+          if [ ! -f "$FIX_DIR/assets/nexus150_boas_vindas.png" ]; then
+            echo "ERRO: Imagem de abertura nao encontrada."
+            exit 1
+          fi
+
+          cp "$FIX" "$PROJECT_DIR/aplicar_correcao.py"
+
           mkdir -p "$PROJECT_DIR/assets"
 
           cp "$FIX_DIR/assets/nexus150_boas_vindas.png" \
             "$PROJECT_DIR/assets/"
 
           cd "$PROJECT_DIR"
+
           python aplicar_correcao.py
 
-      - name: Instalar dependências
+      - name: Instalar dependencias
         working-directory: ${{ env.PROJECT_DIR }}
         run: npm install
 
-      - name: Sincronizar Android
+      - name: Preparar plataforma Android
         working-directory: ${{ env.PROJECT_DIR }}
+        shell: bash
         run: |
           set -e
+
+          if [ ! -d android ]; then
+            npm install @capacitor/android
+            npx cap add android
+          fi
+
           npx cap sync android
 
       - name: Compilar APK
         working-directory: ${{ env.PROJECT_DIR }}/android
         run: |
+          set -e
           chmod +x gradlew
           ./gradlew clean assembleDebug
 
-      - name: Publicar APK
+      - name: Verificar APK
+        shell: bash
+        run: |
+          set -e
+
+          APK="$PROJECT_DIR/android/app/build/outputs/apk/debug/app-debug.apk"
+
+          if [ ! -f "$APK" ]; then
+            echo "ERRO: APK nao foi gerado."
+            find "$PROJECT_DIR/android" -name '*.apk'
+            exit 1
+          fi
+
+          echo "APK gerado com sucesso."
+
+      - name: Disponibilizar APK
         uses: actions/upload-artifact@v4
         with:
           name: NEXUS-150-APK-CORRIGIDO
-          path: ${{ env.PROJECT_DIR }}/android/app/build/outputs/apk/debug/*.apk
+          path: ${{ env.PROJECT_DIR }}/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           
