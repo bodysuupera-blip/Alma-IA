@@ -1,5 +1,5 @@
 
-name: NEXUS 150 - Atualizar abertura e gerar APK
+name: NEXUS 150 - CORRIGIR ABERTURA E GERAR APK
 
 on:
   workflow_dispatch:
@@ -16,90 +16,103 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Baixar repositório
+      - name: Baixar projeto
         uses: actions/checkout@v4
 
-      - name: Preparar Java 17
+      - name: Configurar Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Preparar Node
+      - name: Configurar Node.js
         uses: actions/setup-node@v4
         with:
           node-version: '20'
 
-      - name: Localizar fonte do jogo
+      - name: Instalar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+
+      - name: Localizar ZIP de correção
         shell: bash
         run: |
           set -e
-          mkdir -p source_unpack
-          find . -maxdepth 3 -type f -name '*.zip' \
-            ! -path './source_unpack/*' | while read z; do
-              unzip -oq "$z" -d source_unpack
-          done
+          ZIP=$(find . -maxdepth 3 -name 'NEXUS150_CORRECAO_ABERTURA.zip' | head -n 1)
+
+          if [ -z "$ZIP" ]; then
+            echo "ERRO: NEXUS150_CORRECAO_ABERTURA.zip não encontrado."
+            exit 1
+          fi
+
+          mkdir -p /tmp/nexus-correcao
+          unzip -oq "$ZIP" -d /tmp/nexus-correcao
+
+      - name: Localizar fonte original
+        shell: bash
+        run: |
+          set -e
 
           PROJECT=""
+
           while IFS= read -r p; do
             d=$(dirname "$p")
+
             if [ -f "$d/capacitor.config.json" ] || \
-               [ -f "$d/capacitor.config.ts" ]; then
+               [ -f "$d/capacitor.config.ts" ] || \
+               [ -f "$d/capacitor.config.js" ]; then
               PROJECT="$d"
               break
             fi
           done < <(find . -type f -name package.json \
             ! -path './.git/*' \
             ! -path './node_modules/*' \
-            ! -path './source_unpack/NEXUS150_ATUALIZACAO_ABERTURA/*')
+            ! -path './source_unpack/*')
 
           if [ -z "$PROJECT" ]; then
-            echo "ERRO: Fonte Capacitor não encontrada."
+            echo "ERRO: Fonte original do NEXUS 150 não encontrada."
             exit 1
           fi
 
           echo "PROJECT_DIR=$PROJECT" >> "$GITHUB_ENV"
           echo "Fonte encontrada: $PROJECT"
 
-      - name: Aplicar nova tela de abertura
+      - name: Aplicar correção da abertura
         shell: bash
         run: |
           set -e
-          mkdir -p /tmp/nexus_update
-          unzip -oq NEXUS150_ATUALIZACAO_ABERTURA.zip \
-            -d /tmp/nexus_update
 
-          cp /tmp/nexus_update/NEXUS150_ATUALIZACAO_ABERTURA/aplicar_abertura.py \
-            "$PROJECT_DIR/"
+          FIX="/tmp/nexus-correcao/NEXUS150_CORRECAO_ABERTURA"
 
+          test -f "$FIX/aplicar_correcao.py"
+          test -f "$FIX/assets/nexus150_boas_vindas.png"
+
+          cp "$FIX/aplicar_correcao.py" "$PROJECT_DIR/"
           mkdir -p "$PROJECT_DIR/assets"
-          cp /tmp/nexus_update/NEXUS150_ATUALIZACAO_ABERTURA/assets/nexus150_boas_vindas.png \
+
+          cp "$FIX/assets/nexus150_boas_vindas.png" \
             "$PROJECT_DIR/assets/"
 
           cd "$PROJECT_DIR"
-          python3 aplicar_abertura.py
+          python aplicar_correcao.py
 
       - name: Instalar dependências
         working-directory: ${{ env.PROJECT_DIR }}
         run: npm install
 
-      - name: Preparar projeto Android
+      - name: Sincronizar Android
         working-directory: ${{ env.PROJECT_DIR }}
-        shell: bash
         run: |
           set -e
+
           if [ ! -d android ]; then
             npx cap add android
           fi
 
-          if node -e "process.exit(require('./package.json').dependencies?.['@capacitor/cli'] || require('./package.json').devDependencies?.['@capacitor/cli'] ? 0 : 1)"; then
-            npx cap sync android
-          else
-            echo "Capacitor CLI não encontrado."
-            exit 1
-          fi
+          npx cap sync android
 
-      - name: Gerar APK Android
+      - name: Gerar APK
         working-directory: ${{ env.PROJECT_DIR }}/android
         run: |
           chmod +x gradlew
@@ -108,7 +121,7 @@ jobs:
       - name: Publicar APK
         uses: actions/upload-artifact@v4
         with:
-          name: NEXUS-150-ANDROID-APK
+          name: NEXUS-150-CORRIGIDO-APK
           path: ${{ env.PROJECT_DIR }}/android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           
