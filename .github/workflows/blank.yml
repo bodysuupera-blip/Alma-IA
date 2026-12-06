@@ -1,5 +1,5 @@
 
-name: NEXUS 150 - CORRIGIR ABERTURA E GERAR APK
+name: NEXUS 150 - APK CORRIGIDO
 
 on:
   workflow_dispatch:
@@ -16,82 +16,98 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Baixar projeto
+      - name: Baixar repositório
         uses: actions/checkout@v4
 
-      - name: Configurar Java 17
+      - name: Configurar Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Configurar Node.js
+      - name: Configurar Node
         uses: actions/setup-node@v4
         with:
           node-version: '20'
 
-      - name: Instalar Python
+      - name: Preparar Python
         uses: actions/setup-python@v5
         with:
           python-version: '3.x'
 
-      - name: Localizar ZIP de correção
+      - name: Extrair fontes ZIP
         shell: bash
         run: |
           set -e
-          ZIP=$(find . -maxdepth 3 -name 'NEXUS150_CORRECAO_ABERTURA.zip' | head -n 1)
+          mkdir -p source_unpack
 
-          if [ -z "$ZIP" ]; then
-            echo "ERRO: NEXUS150_CORRECAO_ABERTURA.zip não encontrado."
-            exit 1
-          fi
+          while IFS= read -r zipfile; do
+            case "$zipfile" in
+              *NEXUS150_CORRECAO_ABERTURA.zip) continue ;;
+            esac
 
-          mkdir -p /tmp/nexus-correcao
-          unzip -oq "$ZIP" -d /tmp/nexus-correcao
+            echo "Extraindo: $zipfile"
+            folder="source_unpack/$(basename "$zipfile" .zip)"
+            mkdir -p "$folder"
+            unzip -oq "$zipfile" -d "$folder"
+          done < <(find . -type f -name '*.zip' \
+            ! -path './source_unpack/*')
 
-      - name: Localizar fonte original
+      - name: Localizar projeto
         shell: bash
         run: |
           set -e
 
           PROJECT=""
 
-          while IFS= read -r p; do
-            d=$(dirname "$p")
+          while IFS= read -r file; do
+            DIR=$(dirname "$file")
 
-            if [ -f "$d/capacitor.config.json" ] || \
-               [ -f "$d/capacitor.config.ts" ] || \
-               [ -f "$d/capacitor.config.js" ]; then
-              PROJECT="$d"
+            if [ -f "$DIR/capacitor.config.json" ] || \
+               [ -f "$DIR/capacitor.config.ts" ] || \
+               [ -f "$DIR/capacitor.config.js" ]; then
+              PROJECT="$DIR"
               break
             fi
           done < <(find . -type f -name package.json \
             ! -path './.git/*' \
             ! -path './node_modules/*' \
-            ! -path './source_unpack/*')
+            ! -path './source_unpack/*/node_modules/*')
 
           if [ -z "$PROJECT" ]; then
-            echo "ERRO: Fonte original do NEXUS 150 não encontrada."
+            echo "ERRO: Projeto Capacitor não localizado."
+            echo "Arquivos encontrados no repositório:"
+            find . -maxdepth 5 -type f \
+              \( -name package.json \
+              -o -name 'capacitor.config.*' \
+              -o -name '*.zip' \
+              -o -name index.html \) | head -200
             exit 1
           fi
 
+          echo "Projeto localizado: $PROJECT"
           echo "PROJECT_DIR=$PROJECT" >> "$GITHUB_ENV"
-          echo "Fonte encontrada: $PROJECT"
 
       - name: Aplicar correção da abertura
         shell: bash
         run: |
           set -e
 
-          FIX="/tmp/nexus-correcao/NEXUS150_CORRECAO_ABERTURA"
+          FIX=$(find . -type f \
+            -path '*/NEXUS150_CORRECAO_ABERTURA/aplicar_correcao.py' \
+            | head -1)
 
-          test -f "$FIX/aplicar_correcao.py"
-          test -f "$FIX/assets/nexus150_boas_vindas.png"
+          if [ -z "$FIX" ]; then
+            echo "ERRO: Script de correção não encontrado."
+            exit 1
+          fi
 
-          cp "$FIX/aplicar_correcao.py" "$PROJECT_DIR/"
+          FIX_DIR=$(dirname "$FIX")
+
+          cp "$FIX" "$PROJECT_DIR/"
           mkdir -p "$PROJECT_DIR/assets"
 
-          cp "$FIX/assets/nexus150_boas_vindas.png" \
+          cp "$FIX_DIR/assets/nexus150_boas_vindas.png" \
             "$PROJECT_DIR/assets/"
 
           cd "$PROJECT_DIR"
@@ -105,14 +121,9 @@ jobs:
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
           set -e
-
-          if [ ! -d android ]; then
-            npx cap add android
-          fi
-
           npx cap sync android
 
-      - name: Gerar APK
+      - name: Compilar APK
         working-directory: ${{ env.PROJECT_DIR }}/android
         run: |
           chmod +x gradlew
@@ -121,7 +132,7 @@ jobs:
       - name: Publicar APK
         uses: actions/upload-artifact@v4
         with:
-          name: NEXUS-150-CORRIGIDO-APK
+          name: NEXUS-150-APK-CORRIGIDO
           path: ${{ env.PROJECT_DIR }}/android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           
